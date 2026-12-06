@@ -4,7 +4,7 @@ members = ["crates/app", "crates/core"]
 default-members = ["crates/app"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 license = "Apache-2.0"
 publish = false
@@ -20,6 +20,7 @@ nsh-platform-linux = { version = "0.8.1", default-features = false, features = [
 nsh-platform-macos = { version = "0.8.1", default-features = false, features = ["svg"] }
 nsh-platform-windows = { version = "0.8.1", default-features = false, features = ["net", "svg"] }
 nsh-testing = { version = "0.8.1", default-features = false, features = ["live"] }
+nsh-updater = "0.8.1"
 serde = { version = "1", features = ["derive"] }
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time"] }
 serde_json = "1"

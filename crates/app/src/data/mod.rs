@@ -3,3 +3,4 @@
 pub mod catalog;
 pub mod library;
 pub mod torrent;
+pub mod updater;

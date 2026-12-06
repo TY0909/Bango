@@ -1,8 +1,8 @@
 {
   "name": "Bango",
   "id": "app.bango.desktop",
-  "version": "0.1.0",
-  "build": 1,
+  "version": "0.1.1",
+  "build": 2,
   "nsh": ">=0.8",
   "icon": "crates/app/assets/icon.png",
   "rust": [
@@ -12,6 +12,9 @@
   "theme": "theme.json",
   "appearance": "system",
   "singleInstance": true,
+  "updater": {
+    "github": "TY0909/Bango"
+  },
   "schemes": ["magnet"],
   "fileTypes": [
     {

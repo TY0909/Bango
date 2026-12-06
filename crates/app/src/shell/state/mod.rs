@@ -13,6 +13,9 @@ use crate::ui;
 mod demo;
 mod settings;
 mod subscriptions;
+mod updater;
+
+pub use updater::UpdateStatus;
 
 use settings::load_settings;
 use subscriptions::load_subscriptions;
@@ -50,6 +53,10 @@ pub struct AppState {
     subscription_downloads: Signal<Option<(BangumiId, SubgroupId)>>,
     new_episodes: Signal<std::collections::HashMap<(u32, u32), usize>>,
     auto_checking: Signal<bool>,
+    update_status: Signal<UpdateStatus>,
+    update_check_seq: Signal<u64>,
+    update_install_seq: Signal<u64>,
+    pending_update: Signal<Option<crate::data::updater::AvailableUpdate>>,
     toasts: ui::Toasts,
     downloads: crate::data::torrent::Downloads,
 }
@@ -83,6 +90,10 @@ impl Default for AppState {
             subscription_downloads: signal(None),
             new_episodes: signal(std::collections::HashMap::new()),
             auto_checking: signal(false),
+            update_status: signal(UpdateStatus::Idle),
+            update_check_seq: signal(0),
+            update_install_seq: signal(0),
+            pending_update: signal(None),
             toasts: ui::toasts(),
             downloads: crate::data::torrent::Downloads::default(),
         }
@@ -106,6 +117,12 @@ impl AppState {
         downloads.set_upload_limit(state.upload_limit_bps());
         // Restore any previously saved torrent session immediately on startup.
         downloads.restore_if_present();
+        // Clean up leftovers from a previous in-place self-update (e.g. Windows).
+        let _ = std::thread::Builder::new()
+            .name("bango-updater-cleanup".to_owned())
+            .spawn(crate::data::updater::cleanup_leftovers);
+        // Root-owned effects drive check/install tasks so UI rebuilds never cancel them.
+        state.start_updater_effects();
         // The engine publishes snapshots; the interface reads them here, so
         // no engine thread ever touches a signal.
         set_interval(Duration::from_millis(500), move || {

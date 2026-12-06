@@ -62,13 +62,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - label: linux-x64
+          - label: linux-x86_64
             os: ubuntu-24.04
             target: linux
-          - label: macos-arm64
+          - label: macos-aarch64
             os: macos-15
             target: macos
-          - label: windows-x64
+          - label: windows-x86_64
             os: windows-latest
             target: windows
 
@@ -114,32 +114,60 @@ jobs:
           nsh --version
           nsh package --target ${{ matrix.target }}
 
-      - name: Collect release assets (Unix)
-        if: matrix.target != 'windows'
+      - name: Collect release assets (Linux)
+        if: matrix.target == 'linux'
         shell: bash
         run: |
           set -euo pipefail
-          TAG="${GITHUB_REF_NAME}"
-          LABEL="${{ matrix.label }}"
+          VER="$(python3 -c "import json; print(json.load(open('nsh.json'))['version'])")"
           mkdir -p release-assets
           ls -la .nsh/out/
 
-          shopt -s nullglob
-          for f in .nsh/out/*.tar.gz .nsh/out/*.AppImage .nsh/out/*.deb .nsh/out/*.dmg .nsh/out/*.pkg .nsh/out/*.zip; do
-            base="$(basename "$f")"
-            if [[ "$base" == *.tar.gz ]]; then
-              cp "$f" "release-assets/Bango-${TAG}-${LABEL}.tar.gz"
-            else
-              ext="${base##*.}"
-              cp "$f" "release-assets/Bango-${TAG}-${LABEL}.${ext}"
-            fi
-          done
-
-          if [[ -z "$(ls -A release-assets)" && -d ".nsh/out/Bango.app" ]]; then
-            ditto -c -k --sequesterRsrc --keepParent ".nsh/out/Bango.app" "release-assets/Bango-${TAG}-${LABEL}.zip"
-          elif [[ -z "$(ls -A release-assets)" && -d ".nsh/out/Bango" ]]; then
-            tar -czf "release-assets/Bango-${TAG}-${LABEL}.tar.gz" -C .nsh/out Bango
+          OUT_ARCHIVE="release-assets/Bango-${VER}-linux-x86_64.tar.gz"
+          if [[ -f ".nsh/out/Bango-${VER}-linux-x86_64.tar.gz" ]]; then
+            cp ".nsh/out/Bango-${VER}-linux-x86_64.tar.gz" "$OUT_ARCHIVE"
+          elif [[ -f ".nsh/out/Bango.tar.gz" ]]; then
+            cp ".nsh/out/Bango.tar.gz" "$OUT_ARCHIVE"
+          elif [[ -d ".nsh/out/Bango" ]]; then
+            tar -czf "$OUT_ARCHIVE" -C .nsh/out Bango
+          else
+            echo "No Linux package output found in .nsh/out" >&2
+            exit 1
           fi
+
+          ls -lh release-assets/
+
+      - name: Collect release assets (macOS)
+        if: matrix.target == 'macos'
+        shell: bash
+        run: |
+          set -euo pipefail
+          VER="$(python3 -c "import json; print(json.load(open('nsh.json'))['version'])")"
+          mkdir -p release-assets
+          ls -la .nsh/out/
+
+          # Archive for nsh-updater in-app self-updates
+          UPDATER_ARCHIVE="release-assets/Bango-${VER}-macos-aarch64.tar.gz"
+          if [[ -f ".nsh/out/Bango-${VER}-macos-aarch64.tar.gz" ]]; then
+            cp ".nsh/out/Bango-${VER}-macos-aarch64.tar.gz" "$UPDATER_ARCHIVE"
+          elif [[ -d ".nsh/out/Bango.app" ]]; then
+            tar -czf "$UPDATER_ARCHIVE" -C .nsh/out Bango.app
+          else
+            echo "No macOS .app bundle found in .nsh/out" >&2
+            exit 1
+          fi
+
+          # DMG installer image (drag Bango.app to Applications)
+          DMG_STAGING="$(mktemp -d)"
+          cp -R ".nsh/out/Bango.app" "${DMG_STAGING}/Bango.app"
+          ln -s /Applications "${DMG_STAGING}/Applications"
+          hdiutil create \
+            -volname "Bango ${VER}" \
+            -srcfolder "${DMG_STAGING}" \
+            -ov \
+            -format UDZO \
+            "release-assets/Bango-${VER}-macos-aarch64.dmg"
+          rm -rf "${DMG_STAGING}"
 
           ls -lh release-assets/
 
@@ -148,18 +176,30 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
-          $Tag = $env:GITHUB_REF_NAME
-          $Label = "${{ matrix.label }}"
+          $Ver = (Get-Content nsh.json -Raw | ConvertFrom-Json).version
           New-Item -ItemType Directory -Force -Path release-assets | Out-Null
           Get-ChildItem .nsh/out
 
-          $archives = Get-ChildItem .nsh/out -File | Where-Object { $_.Extension -in ".msi", ".msix", ".exe", ".zip" }
-          foreach ($file in $archives) {
-            Copy-Item $file.FullName "release-assets/Bango-$Tag-$Label$($file.Extension)"
+          # Inno Setup installer
+          $setupExe = Get-ChildItem .nsh/out -File | Where-Object { $_.Name -like "*-setup.exe" } | Select-Object -First 1
+          if (-not $setupExe) {
+            $setupExe = Get-ChildItem .nsh/out -File -Filter "*.exe" | Select-Object -First 1
+          }
+          if ($setupExe) {
+            Copy-Item $setupExe.FullName "release-assets/Bango-$Ver-windows-x86_64-setup.exe"
           }
 
-          if ((Get-ChildItem release-assets).Count -eq 0 -and (Test-Path ".nsh/out/Bango")) {
-            Compress-Archive -Path ".nsh/out/Bango" -DestinationPath "release-assets/Bango-$Tag-$Label.zip"
+          # Portable archive & nsh-updater source
+          $updaterZip = ".nsh/out/Bango-$Ver-windows-x86_64.zip"
+          $outZip = "release-assets/Bango-$Ver-windows-x86_64.zip"
+          if (Test-Path $updaterZip) {
+            Copy-Item $updaterZip $outZip
+          } elseif (Test-Path ".nsh/out/Bango.zip") {
+            Copy-Item ".nsh/out/Bango.zip" $outZip
+          } elseif (Test-Path ".nsh/out/Bango") {
+            Compress-Archive -Path ".nsh/out/Bango" -DestinationPath $outZip
+          } else {
+            throw "No Windows archive found in .nsh/out"
           }
 
           Get-ChildItem release-assets
@@ -177,11 +217,31 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
     steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Install nsh CLI
+        run: |
+          curl -fsSL https://nsh.dev/install.sh | sh
+          echo "$HOME/.nsh/bin" >> "$GITHUB_PATH"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
       - name: Download all platform artifacts
         uses: actions/download-artifact@v8
         with:
           path: artifacts
           merge-multiple: true
+
+      - name: Generate nsh-updater manifest (latest.json)
+        run: |
+          set -euo pipefail
+          nsh update-manifest \
+            artifacts/*-linux-x86_64.tar.gz \
+            artifacts/*-macos-aarch64.tar.gz \
+            artifacts/*-windows-x86_64.zip \
+            --base-url "https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}" \
+            -o artifacts
+          cat artifacts/latest.json
 
       - name: Generate SHA256SUMS.txt
         working-directory: artifacts

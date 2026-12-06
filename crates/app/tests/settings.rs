@@ -10,12 +10,17 @@ const DESKTOP: Size<nsh_core::geometry::Points> = Size::new(px(1120.0), px(760.0
 use nsh_testing::{Headless, MemoryStorage, StubNetwork, StubResponse};
 
 fn start(storage: Arc<MemoryStorage>) -> Headless {
+    start_with_network(storage, Vec::new())
+}
+
+fn start_with_network(
+    storage: Arc<MemoryStorage>,
+    routes: Vec<(String, StubResponse)>,
+) -> Headless {
     let mut config = EngineConfig::new(Root::of::<bango_app::App>());
     config.storage = Some(storage);
     config.viewport = DESKTOP;
-    config.network = Some(Arc::new(StubNetwork::new(
-        Vec::<(String, StubResponse)>::new(),
-    )));
+    config.network = Some(Arc::new(StubNetwork::new(routes)));
     Headless::start(config).expect("the app starts headless")
 }
 
@@ -75,4 +80,73 @@ fn keeps_a_settings_document_it_cannot_read() {
         Some("{broken"),
         "the unreadable document is kept aside"
     );
+}
+
+fn stub_response(status: u16, body: impl Into<String>) -> StubResponse {
+    let mut response = StubResponse::default();
+    response.status = status;
+    response.headers = vec![("content-type".to_owned(), "application/json".to_owned())];
+    response.body = body.into().into_bytes();
+    response
+}
+
+#[test]
+fn checking_for_updates_reports_up_to_date() {
+    let storage = MemoryStorage::new(Vec::<(String, String)>::new());
+    let platform = nsh_updater::platform();
+    let ver = env!("CARGO_PKG_VERSION");
+    let manifest = format!(
+        r#"{{"id":"app.bango.desktop","version":"{ver}","platforms":{{"{platform}":{{"url":"https://github.com/TY0909/Bango/releases/download/v{ver}/Bango-{ver}-{platform}.tar.gz","sha256":"{}"}}}}}}"#,
+        "0".repeat(64)
+    );
+    let mut app = start_with_network(
+        storage,
+        vec![(
+            "https://github.com/TY0909/Bango/releases/latest/download/latest.json".to_owned(),
+            stub_response(200, manifest),
+        )],
+    );
+    open_settings(&mut app);
+    app.press("检查更新").expect("check updates button exists");
+    app.wait_for("当前已是最新版本")
+        .expect("up-to-date status is shown");
+}
+
+#[test]
+fn checking_for_updates_shows_newer_version() {
+    let storage = MemoryStorage::new(Vec::<(String, String)>::new());
+    let platform = nsh_updater::platform();
+    let manifest = format!(
+        r#"{{"id":"app.bango.desktop","version":"9.9.9","notes":"Bug fixes","platforms":{{"{platform}":{{"url":"https://github.com/TY0909/Bango/releases/download/v9.9.9/Bango-9.9.9-{platform}.tar.gz","sha256":"{}"}}}}}}"#,
+        "a".repeat(64)
+    );
+    let mut app = start_with_network(
+        storage,
+        vec![(
+            "https://github.com/TY0909/Bango/releases/latest/download/latest.json".to_owned(),
+            stub_response(200, manifest),
+        )],
+    );
+    open_settings(&mut app);
+    app.press("检查更新").expect("check updates button exists");
+    app.wait_for("发现新版本 v9.9.9，请前往发布页下载更新。")
+        .expect("available version is shown");
+    app.wait_for("前往下载")
+        .expect("manual download button is shown in headless mode");
+}
+
+#[test]
+fn checking_for_updates_shows_error_on_http_failure() {
+    let storage = MemoryStorage::new(Vec::<(String, String)>::new());
+    let mut app = start_with_network(
+        storage,
+        vec![(
+            "https://github.com/TY0909/Bango/releases/latest/download/latest.json".to_owned(),
+            stub_response(503, "unavailable"),
+        )],
+    );
+    open_settings(&mut app);
+    app.press("检查更新").expect("check updates button exists");
+    app.wait_for("更新失败：服务器返回 HTTP 503")
+        .expect("error status is shown");
 }

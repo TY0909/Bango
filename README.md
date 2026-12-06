@@ -4,7 +4,7 @@
   <p>轻量、开箱即用的跨平台追番与 BitTorrent 自动下载桌面应用</p>
 
   <p>
-    <img src="https://img.shields.io/badge/version-v0.1.0-orange?style=flat-square" alt="Version" />
+    <img src="https://img.shields.io/badge/version-v0.1.1-orange?style=flat-square" alt="Version" />
     <img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-555?style=flat-square" alt="Platform" />
     <img src="https://img.shields.io/badge/license-Apache--2.0-blue?style=flat-square" alt="License" />
   </p>
@@ -22,6 +22,34 @@
 - **内置高速 BT**：免装外部下载器，支持 TCP + uTP、UPnP 与持久化 DHT；完成后自动移出列表并静默做种。
 - **一键播放**：点开已订阅番剧即可直接调用系统默认播放器播放已下载剧集。
 - **桌面集成**：浅色 / 深色主题、系统托盘常驻、自定义下载目录与上传限速，支持 `magnet:` 与 `.torrent` 关联。
+
+## 下载与安装
+
+从 [GitHub Releases](https://github.com/TY0909/Bango/releases/latest) 下载对应平台版本：
+
+### Windows
+- **安装版（推荐）**：下载 `Bango-<version>-windows-x86_64-setup.exe`（基于 Inno Setup，免管理员权限安装，自动创建开始菜单快捷方式并支持应用内更新）。
+- **便携版**：下载 `Bango-<version>-windows-x86_64.zip`，解压后直接运行 `Bango.exe`。
+
+### macOS (Apple Silicon)
+- 下载 `Bango-<version>-macos-aarch64.dmg`，打开后将 `Bango.app` 拖入 `Applications`。
+- 本项目使用 ad-hoc 自签名，首次打开如遇系统提示“已损坏”或“无法验证开发者”，在终端执行一次以下命令即可：
+  ```sh
+  xattr -cr /Applications/Bango.app
+  ```
+
+### Linux
+推荐通过一键脚本安装（自动检测 GTK 4 环境、注册桌面图标与启动器，并安装 `bango` 命令行工具）：
+```sh
+curl -fsSL https://raw.githubusercontent.com/TY0909/Bango/main/scripts/install.sh | sh
+```
+安装后可使用：
+- `bango` — 启动应用（或直接从桌面应用菜单打开）
+- `bango update` — 更新到最新正式版
+- `bango --version` — 查看当前版本
+- `bango uninstall` — 卸载应用（保留本地数据与下载文件）
+
+> Linux 桌面依赖 GTK 4（4.14+）：Ubuntu/Debian 执行 `sudo apt install libgtk-4-1`，Fedora 执行 `sudo dnf install gtk4`，Arch 执行 `sudo pacman -S gtk4`。应用也支持在「设置 → 检查更新」中进行应用内更新。
 
 ## 快速上手
 

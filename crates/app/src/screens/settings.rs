@@ -14,7 +14,10 @@ use nsh_base::theme;
 use nsh_core::file_dialog::OpenDialog;
 use nsh_core::prelude::*;
 
-use crate::{shell::AppState, ui};
+use crate::{
+    shell::{AppState, UpdateStatus},
+    ui,
+};
 
 /// The settings dialog.
 pub fn dialog(state: AppState) -> impl IntoElement {
@@ -164,14 +167,114 @@ fn data(state: AppState) -> impl IntoElement {
         )
 }
 
-/// The version and the dialog that says what this is.
+/// The version, in-app self-update controls, and the about dialog trigger.
 fn about(state: AppState) -> impl IntoElement {
-    row(
-        concat!("Bango ", env!("CARGO_PKG_VERSION")),
-        ui::button("关于")
+    view()
+        .flex_col()
+        .gap_2()
+        .child(row(
+            concat!("Bango ", env!("CARGO_PKG_VERSION")),
+            view()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .child(update_action_button(state))
+                .child(
+                    ui::button("关于")
+                        .variant(ui::ButtonVariant::Outline)
+                        .size(ui::ButtonSize::Sm)
+                        .on_press(move || state.set_dialog_open(true)),
+                ),
+        ))
+        .child(update_status_detail(state))
+}
+
+/// Action button for checking, installing or opening an application update.
+fn update_action_button(state: AppState) -> impl IntoElement {
+    dynamic(move || match state.update_status() {
+        UpdateStatus::Idle | UpdateStatus::UpToDate | UpdateStatus::Error(_) => {
+            ui::button("检查更新")
+                .variant(ui::ButtonVariant::Outline)
+                .size(ui::ButtonSize::Sm)
+                .on_press(move || state.check_for_app_update())
+                .into_element()
+        }
+        UpdateStatus::Checking => ui::button("检查中…")
             .variant(ui::ButtonVariant::Outline)
             .size(ui::ButtonSize::Sm)
-            .on_press(move || state.set_dialog_open(true)),
+            .disabled(true)
+            .into_element(),
+        UpdateStatus::Available(available) if available.can_install => ui::button("更新并重启")
+            .variant(ui::ButtonVariant::Primary)
+            .size(ui::ButtonSize::Sm)
+            .on_press(move || state.install_app_update())
+            .into_element(),
+        UpdateStatus::Available(_) => ui::button("前往下载")
+            .variant(ui::ButtonVariant::Primary)
+            .size(ui::ButtonSize::Sm)
+            .on_press(move || state.open_update_download())
+            .into_element(),
+        UpdateStatus::Downloading(_) => ui::button("下载中…")
+            .variant(ui::ButtonVariant::Primary)
+            .size(ui::ButtonSize::Sm)
+            .disabled(true)
+            .into_element(),
+        UpdateStatus::Installing(_) => ui::button("安装中…")
+            .variant(ui::ButtonVariant::Primary)
+            .size(ui::ButtonSize::Sm)
+            .disabled(true)
+            .into_element(),
+    })
+}
+
+/// Compact status line and progress bar below the version row during/after updates.
+fn update_status_detail(state: AppState) -> impl IntoElement {
+    when(
+        move || !matches!(state.update_status(), UpdateStatus::Idle),
+        move || {
+            view()
+                .flex_col()
+                .gap_1p5()
+                .child(
+                    text(move || match state.update_status() {
+                        UpdateStatus::Idle => String::new(),
+                        UpdateStatus::Checking => "正在检查新版本…".to_owned(),
+                        UpdateStatus::UpToDate => "当前已是最新版本".to_owned(),
+                        UpdateStatus::Available(available) if available.can_install => {
+                            format!("发现新版本 v{}，可一键更新并重启。", available.version)
+                        }
+                        UpdateStatus::Available(available) => {
+                            format!("发现新版本 v{}，请前往发布页下载更新。", available.version)
+                        }
+                        UpdateStatus::Downloading(version) => {
+                            format!("正在下载并校验 v{version}…")
+                        }
+                        UpdateStatus::Installing(version) => {
+                            format!("正在安装 v{version} 并准备重启…")
+                        }
+                        UpdateStatus::Error(error) => format!("更新失败：{error}"),
+                    })
+                    .text_xs()
+                    .text_color(move || match state.update_status() {
+                        UpdateStatus::Available(_) => theme().primary,
+                        UpdateStatus::Error(_) => theme().destructive,
+                        _ => theme().muted_foreground,
+                    }),
+                )
+                .child(when(
+                    move || {
+                        matches!(
+                            state.update_status(),
+                            UpdateStatus::Downloading(_) | UpdateStatus::Installing(_)
+                        )
+                    },
+                    move || {
+                        ui::progress_live(|| 0.0, "更新进度")
+                            .indeterminate_when(|| true)
+                            .into_element()
+                    },
+                ))
+        },
     )
 }
 

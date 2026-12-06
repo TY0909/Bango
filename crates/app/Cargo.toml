@@ -19,6 +19,7 @@ nsh-base.workspace = true
 nsh-core.workspace = true
 nsh-icon.workspace = true
 nsh-icon-lucide.workspace = true
+nsh-updater.workspace = true
 tokio.workspace = true
 url.workspace = true
 

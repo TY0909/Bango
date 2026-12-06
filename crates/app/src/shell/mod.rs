@@ -18,7 +18,7 @@ mod state;
 mod top_bar;
 
 pub use import::{import_args, import_file, import_url, quit_app, show_main_window};
-pub use state::AppState;
+pub use state::{AppState, UpdateStatus};
 pub use top_bar::downloads_trigger;
 
 use dialogs::{about_dialog, settings_dialog};
