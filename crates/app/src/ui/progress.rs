@@ -1,0 +1,126 @@
+//! Progress bar: a `nsh_base` progress element styled with the theme tokens.
+//!
+//! `nsh_base::progress()` separates the track (`track_style`) and filled
+//! indicator (`indicator_style`), so both must be sized explicitly for the bar
+//! to draw. Supports static values (for demos) and reactive closures (for live
+//! downloads), plus an indeterminate animated state while fetching metadata.
+
+use std::time::Duration;
+
+use nsh_base::theme;
+use nsh_core::geometry::px;
+use nsh_core::prelude::*;
+
+use crate::ui::tokens;
+
+/// Visual tone of a progress bar's filled indicator.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ProgressTone {
+    /// Active transfer (the app's terracotta accent).
+    #[default]
+    Primary,
+    /// Completed transfer.
+    Success,
+    /// Failed or stalled transfer.
+    Danger,
+}
+
+/// A horizontal progress bar for a percentage in `0.0..=100.0`.
+pub struct Progress {
+    value: Box<dyn Fn() -> f32>,
+    indeterminate: Box<dyn Fn() -> bool>,
+    label: SharedString,
+    tone: Box<dyn Fn() -> ProgressTone>,
+}
+
+/// A static progress bar at `percent` (`0.0..=100.0`), named `label` for screen readers.
+pub fn progress(percent: f32, label: impl Into<SharedString>) -> Progress {
+    let clamped = percent.clamp(0.0, 100.0);
+    progress_live(move || clamped, label)
+}
+
+/// A reactive progress bar whose percentage (`0.0..=100.0`) updates live from `value`.
+pub fn progress_live(
+    value: impl Fn() -> f32 + 'static,
+    label: impl Into<SharedString>,
+) -> Progress {
+    Progress {
+        value: Box::new(value),
+        indeterminate: Box::new(|| false),
+        label: label.into(),
+        tone: Box::new(ProgressTone::default),
+    }
+}
+
+impl Progress {
+    /// Sets a fixed semantic tone for the filled track.
+    pub fn tone(mut self, tone: ProgressTone) -> Self {
+        self.tone = Box::new(move || tone);
+        self
+    }
+
+    /// Sets a reactive semantic tone for the filled track.
+    pub fn tone_live(mut self, tone: impl Fn() -> ProgressTone + 'static) -> Self {
+        self.tone = Box::new(tone);
+        self
+    }
+
+    /// Marks the progress bar as indeterminate (unknown total, animated sweep).
+    pub fn indeterminate_when(mut self, indeterminate: impl Fn() -> bool + 'static) -> Self {
+        self.indeterminate = Box::new(indeterminate);
+        self
+    }
+}
+
+impl IntoElement for Progress {
+    fn into_element(self) -> AnyElement {
+        let value = std::rc::Rc::new(self.value);
+        let indeterminate = std::rc::Rc::new(self.indeterminate);
+        let tone = std::rc::Rc::new(self.tone);
+
+        // Subtle pulse while indeterminate (only ticks while fetching metadata).
+        let bright = signal(true);
+        let indet_tick = indeterminate.clone();
+        effect(move || {
+            if indet_tick() {
+                let handle = set_interval(Duration::from_millis(750), move || {
+                    bright.update(|on| *on = !*on);
+                });
+                cleanup(move || handle.cancel());
+            }
+        });
+
+        let indet_prop = indeterminate.clone();
+        let indet_style = indeterminate;
+        let tone_style = tone;
+
+        nsh_base::progress()
+            .w_full()
+            .value(move || value().clamp(0.0, 100.0))
+            .indeterminate(move || indet_prop())
+            .accessibility_label(self.label)
+            .track_style(move |track| {
+                track
+                    .w_full()
+                    .h(px(tokens::progress_height()))
+                    .rounded_full()
+                    .overflow_hidden()
+                    .bg(theme().muted)
+            })
+            .indicator_style(move |indicator| {
+                let color = match tone_style() {
+                    ProgressTone::Primary => theme().primary,
+                    ProgressTone::Success => tokens::success(),
+                    ProgressTone::Danger => theme().destructive,
+                };
+                let styled = indicator.h_full().rounded_full().bg(color).transition_all();
+                if indet_style() {
+                    let alpha = if bright.get() { 0.4 } else { 0.15 };
+                    styled.w_full().opacity(alpha)
+                } else {
+                    styled
+                }
+            })
+            .into_element()
+    }
+}

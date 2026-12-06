@@ -1,0 +1,198 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check:
+    name: Check & Test
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Linux system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libgtk-4-dev \
+            pkg-config \
+            build-essential
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+
+      - name: Install nsh CLI
+        run: |
+          curl -fsSL https://nsh.dev/install.sh | sh
+          echo "$HOME/.nsh/bin" >> "$GITHUB_PATH"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Verify formatting, clippy, and tests
+        run: |
+          cargo fmt --all --check
+          cargo clippy --workspace --all-targets --all-features -- --deny warnings
+          cargo test --workspace
+          nsh check
+          nsh test
+
+  package:
+    name: Package (${{ matrix.label }})
+    needs: check
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: linux-x64
+            os: ubuntu-24.04
+            target: linux
+          - label: macos-arm64
+            os: macos-14
+            target: macos
+          - label: windows-x64
+            os: windows-latest
+            target: windows
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Linux system dependencies
+        if: matrix.target == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libgtk-4-dev \
+            pkg-config \
+            build-essential
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: package-${{ matrix.label }}
+
+      - name: Install nsh CLI (Unix)
+        if: matrix.target != 'windows'
+        run: |
+          curl -fsSL https://nsh.dev/install.sh | sh
+          echo "$HOME/.nsh/bin" >> "$GITHUB_PATH"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Install nsh CLI (Windows)
+        if: matrix.target == 'windows'
+        shell: pwsh
+        run: |
+          irm https://nsh.dev/install.ps1 | iex
+          "$env:USERPROFILE\.nsh\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          "$env:USERPROFILE\.local\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+      - name: Package application
+        run: |
+          nsh --version
+          nsh package --target ${{ matrix.target }}
+
+      - name: Collect release assets (Unix)
+        if: matrix.target != 'windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF_NAME}"
+          LABEL="${{ matrix.label }}"
+          mkdir -p release-assets
+          ls -la .nsh/out/
+
+          shopt -s nullglob
+          for f in .nsh/out/*.tar.gz .nsh/out/*.AppImage .nsh/out/*.deb .nsh/out/*.dmg .nsh/out/*.pkg .nsh/out/*.zip; do
+            base="$(basename "$f")"
+            if [[ "$base" == *.tar.gz ]]; then
+              cp "$f" "release-assets/Bango-${TAG}-${LABEL}.tar.gz"
+            else
+              ext="${base##*.}"
+              cp "$f" "release-assets/Bango-${TAG}-${LABEL}.${ext}"
+            fi
+          done
+
+          if [[ -z "$(ls -A release-assets)" && -d ".nsh/out/Bango.app" ]]; then
+            ditto -c -k --sequesterRsrc --keepParent ".nsh/out/Bango.app" "release-assets/Bango-${TAG}-${LABEL}.zip"
+          elif [[ -z "$(ls -A release-assets)" && -d ".nsh/out/Bango" ]]; then
+            tar -czf "release-assets/Bango-${TAG}-${LABEL}.tar.gz" -C .nsh/out Bango
+          fi
+
+          ls -lh release-assets/
+
+      - name: Collect release assets (Windows)
+        if: matrix.target == 'windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $Tag = $env:GITHUB_REF_NAME
+          $Label = "${{ matrix.label }}"
+          New-Item -ItemType Directory -Force -Path release-assets | Out-Null
+          Get-ChildItem .nsh/out
+
+          $archives = Get-ChildItem .nsh/out -File | Where-Object { $_.Extension -in ".msi", ".msix", ".exe", ".zip" }
+          foreach ($file in $archives) {
+            Copy-Item $file.FullName "release-assets/Bango-$Tag-$Label$($file.Extension)"
+          }
+
+          if ((Get-ChildItem release-assets).Count -eq 0 -and (Test-Path ".nsh/out/Bango")) {
+            Compress-Archive -Path ".nsh/out/Bango" -DestinationPath "release-assets/Bango-$Tag-$Label.zip"
+          }
+
+          Get-ChildItem release-assets
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.label }}
+          path: release-assets/*
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    needs: package
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Download all platform artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS.txt
+        working-directory: artifacts
+        run: |
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: Bango ${{ github.ref_name }}
+          generate_release_notes: true
+          draft: false
+          prerelease: false
+          files: artifacts/*

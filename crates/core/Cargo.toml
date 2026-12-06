@@ -1,0 +1,16 @@
+[package]
+name = "bango-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+
+[lib]
+name = "bango_core"
+
+[lints]
+workspace = true

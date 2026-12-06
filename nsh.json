@@ -1,0 +1,38 @@
+{
+  "name": "Bango",
+  "id": "app.bango.desktop",
+  "version": "0.1.0",
+  "build": 1,
+  "nsh": ">=0.8",
+  "icon": "crates/app/assets/icon.png",
+  "rust": [
+    "crates/app"
+  ],
+  "root": "App",
+  "theme": "theme.json",
+  "appearance": "system",
+  "singleInstance": true,
+  "schemes": ["magnet"],
+  "fileTypes": [
+    {
+      "name": "BitTorrent",
+      "extensions": ["torrent"],
+      "mimeTypes": ["application/x-bittorrent"],
+      "role": "viewer"
+    }
+  ],
+  "application": {
+    "quitMode": "explicit"
+  },
+  "window": {
+    "title": "Bango",
+    "defaultSize": {
+      "width": 1120,
+      "height": 760
+    },
+    "minSize": {
+      "width": 760,
+      "height": 520
+    }
+  }
+}

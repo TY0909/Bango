@@ -1,0 +1,484 @@
+//! The design system gallery: every ui component, in its variants, sizes
+//! and states, in the current appearance.
+//!
+//! The design guide asks every app to keep one page like this: new
+//! components are reviewed here, in light and dark, before features use
+//! them.
+
+use nsh_base::theme;
+use nsh_core::element::FontWeight;
+use nsh_core::geometry::px;
+use nsh_core::prelude::*;
+
+use bango_core::{Bangumi, BangumiId, BangumiKind, SubgroupId, SubtitleGroup, Weekday};
+
+use crate::{shell::AppState, ui, ui::tokens};
+
+/// The gallery page.
+pub fn page(state: AppState) -> impl IntoElement {
+    view()
+        .size_full()
+        .flex_col()
+        .child(super::secondary_header(
+            state,
+            move || state.close_gallery(),
+            None,
+        ))
+        .child(
+            scroll().flex_1().w_full().child(
+                view().w_full().items_center().p_6().child(
+                    view()
+                        .w_full()
+                        .max_w(px(tokens::grid_max()))
+                        .gap_8()
+                        .flex_col()
+                        .child(intro(state))
+                        .child(buttons(state))
+                        .child(inputs(state))
+                        .child(selection(state))
+                        .child(badges())
+                        .child(rows())
+                        .child(overlays(state))
+                        .child(windows(state))
+                        .child(loading())
+                        .child(toasts_section(state))
+                        .child(feedback())
+                        .child(domain()),
+                ),
+            ),
+        )
+}
+
+/// What the gallery is for and what the demo interactions counted.
+fn intro(state: AppState) -> impl IntoElement {
+    view()
+        .flex_col()
+        .gap_2()
+        .child(
+            text("每个控件在浅色与深色下的变体、尺寸和状态。新增控件先在这里评审,再给功能使用。")
+                .text_sm()
+                .text_color(move || theme().muted_foreground),
+        )
+        .child(
+            text(move || format!("交互 {}", state.presses()))
+                .text_sm()
+                .text_color(move || theme().muted_foreground),
+        )
+}
+
+/// A titled section of the gallery.
+fn section(title: &'static str, body: impl IntoElement) -> impl IntoElement {
+    view()
+        .flex_col()
+        .gap_3()
+        .child(text(title).text_base().font_weight(FontWeight::SEMIBOLD))
+        .child(body)
+}
+
+/// Buttons: variants, sizes, icons and states.
+fn buttons(state: AppState) -> impl IntoElement {
+    let variants = view()
+        .flex_row()
+        .flex_wrap()
+        .gap_2()
+        .items_center()
+        .child(ui::button("主按钮").on_press(move || state.record_press()))
+        .child(ui::button("次按钮").variant(ui::ButtonVariant::Secondary))
+        .child(ui::button("描边").variant(ui::ButtonVariant::Outline))
+        .child(ui::button("幽灵").variant(ui::ButtonVariant::Ghost))
+        .child(ui::button("删除").variant(ui::ButtonVariant::Danger));
+
+    let sizes = view()
+        .flex_row()
+        .flex_wrap()
+        .gap_2()
+        .items_center()
+        .child(ui::button("小号").size(ui::ButtonSize::Sm))
+        .child(ui::button("常规"))
+        .child(ui::button("禁用").disabled(true))
+        .child(ui::button("选中").selected(true))
+        .child(ui::button("下载").leading_icon(ui::IconName::Download));
+
+    let icon_buttons = view()
+        .flex_row()
+        .flex_wrap()
+        .gap_2()
+        .items_center()
+        .child(ui::icon_button(ui::IconName::Search, "搜索"))
+        .child(ui::icon_button(ui::IconName::Download, "下载").variant(ui::ButtonVariant::Outline))
+        .child(ui::icon_button(ui::IconName::Settings, "设置").variant(ui::ButtonVariant::Primary))
+        .child(ui::icon_button(ui::IconName::Close, "关闭").disabled(true));
+
+    section(
+        "按钮",
+        ui::card()
+            .gap(12.0)
+            .child(variants)
+            .child(sizes)
+            .child(ui::separator())
+            .child(icon_buttons),
+    )
+}
+
+/// Inputs: the text field and its field wrapper.
+fn inputs(state: AppState) -> impl IntoElement {
+    let text_control = view().w_full().child(
+        ui::input(move || state.demo_text(), "输入番剧名称")
+            .on_change(move |value| state.set_demo_text(value)),
+    );
+    section(
+        "输入",
+        ui::card()
+            .gap(16.0)
+            .child(
+                ui::field("搜索")
+                    .description("按标题或字幕组筛选")
+                    .control(text_control),
+            )
+            .child(
+                ui::field("错误状态")
+                    .error("这个名字没有匹配的番剧")
+                    .control(
+                        ui::input(move || state.demo_text(), "错误示例")
+                            .on_change(move |value| state.set_demo_text(value)),
+                    ),
+            )
+            .child(
+                // Bound, not read once: a value read in the component body
+                // would describe the first render forever.
+                text(move || text_or_empty(state))
+                    .text_xs()
+                    .text_color(move || theme().muted_foreground),
+            ),
+    )
+}
+
+/// What the demo field currently holds, for the gallery to show.
+fn text_or_empty(state: AppState) -> String {
+    let text = state.demo_text();
+    if text.is_empty() {
+        "当前输入:(空)".to_owned()
+    } else {
+        format!("当前输入:{text}")
+    }
+}
+
+/// Switches, checkboxes and tabs.
+fn selection(state: AppState) -> impl IntoElement {
+    section(
+        "选择",
+        ui::card()
+            .gap(16.0)
+            .child(
+                view()
+                    .flex_row()
+                    .items_center()
+                    .gap_3()
+                    .child(ui::switch(
+                        move || state.demo_switch(),
+                        "自动下载新一集",
+                        move |on| state.set_demo_switch(on),
+                    ))
+                    .child(
+                        text("自动下载新一集")
+                            .text_sm()
+                            .text_color(move || theme().foreground),
+                    ),
+            )
+            .child(ui::separator())
+            .child(ui::checkbox(
+                move || state.demo_checkbox(),
+                "下载完成后提醒",
+                move |checked| state.set_demo_checkbox(checked),
+            ))
+            .child(ui::separator())
+            .child(
+                view()
+                    .flex_row()
+                    .items_center()
+                    .gap_3()
+                    .child(view().w_48().child(ui::select(
+                        vec![
+                            ui::select_option("all", "全部类型"),
+                            ui::select_option("tv", "TV"),
+                            ui::select_option("movie", "剧场版"),
+                        ],
+                        move || state.demo_select(),
+                        "选择类型",
+                        move |value| state.set_demo_select(value),
+                    )))
+                    .child(
+                        text(move || format!("当前选择:{}", state.demo_select()))
+                            .text_xs()
+                            .text_color(move || theme().muted_foreground),
+                    ),
+            )
+            .child(ui::separator())
+            .child(ui::tabs(
+                vec![
+                    ui::tab("all", "全部"),
+                    ui::tab("tv", "TV"),
+                    ui::tab("movie", "剧场版"),
+                ],
+                move || state.demo_tab(),
+                move |id| state.set_demo_tab(id),
+            ))
+            .child(
+                text(move || format!("当前分类:{}", state.demo_tab()))
+                    .text_xs()
+                    .text_color(move || theme().muted_foreground),
+            ),
+    )
+}
+
+/// Overlays: tooltip, popover and menu.
+fn overlays(state: AppState) -> impl IntoElement {
+    let tooltip_row = view()
+        .flex_row()
+        .items_center()
+        .gap_2()
+        .child(ui::icon_button(ui::IconName::Search, "搜索").tooltip("在搜索页查找番剧"))
+        .child(ui::icon_button(ui::IconName::Download, "下载中心").tooltip("打开下载中心"))
+        .child(
+            text("指针停在图标上,或用 Tab 移来焦点")
+                .text_xs()
+                .text_color(move || theme().muted_foreground),
+        );
+    let popover_row = ui::popover(
+        ui::button("筛选").variant(ui::ButtonVariant::Outline),
+        view()
+            .flex_col()
+            .gap_2()
+            .child(text("按季度筛选").text_sm())
+            .child(
+                text("浮层由 nsh_base 定位、翻转,Escape 关闭。")
+                    .text_xs()
+                    .text_color(move || theme().muted_foreground),
+            ),
+    );
+    let menu_row = view()
+        .flex_row()
+        .items_center()
+        .gap_3()
+        .child(
+            ui::menu(ui::button("操作").variant(ui::ButtonVariant::Outline))
+                .item("复制磁力链接", move || {
+                    state.set_demo_menu_choice("复制磁力链接")
+                })
+                .item("在浏览器中打开", move || {
+                    state.set_demo_menu_choice("在浏览器中打开")
+                })
+                .separator()
+                .disabled_item("重新下载(已在进行)")
+                .destructive_item("移出订阅", move || {
+                    state.set_demo_menu_choice("移出订阅")
+                }),
+        )
+        .child(
+            text(move || {
+                let choice = state.demo_menu_choice();
+                if choice.is_empty() {
+                    "当前选择:(无)".to_owned()
+                } else {
+                    format!("当前选择:{choice}")
+                }
+            })
+            .text_xs()
+            .text_color(move || theme().muted_foreground),
+        );
+    section(
+        "浮层",
+        ui::card()
+            .gap(16.0)
+            .child(tooltip_row)
+            .child(ui::separator())
+            .child(popover_row)
+            .child(ui::separator())
+            .child(menu_row),
+    )
+}
+
+/// Dialog and sheet: the two window-level surfaces.
+fn windows(state: AppState) -> impl IntoElement {
+    section(
+        "窗口级浮层",
+        ui::card().child(
+            view()
+                .flex_row()
+                .flex_wrap()
+                .gap_2()
+                .child(
+                    ui::button("打开对话框")
+                        .variant(ui::ButtonVariant::Secondary)
+                        .on_press(move || state.set_dialog_open(true)),
+                )
+                .child(
+                    ui::button("打开抽屉")
+                        .variant(ui::ButtonVariant::Outline)
+                        .on_press(move || state.set_sheet_open(true)),
+                ),
+        ),
+    )
+}
+
+/// Loading: skeletons and the progress state.
+fn loading() -> impl IntoElement {
+    section("加载", ui::card().gap(16.0).child(ui::skeleton_lines(3)))
+}
+
+/// Toasts: a short confirmation at the window's corner.
+fn toasts_section(state: AppState) -> impl IntoElement {
+    section(
+        "提示",
+        ui::card().child(
+            view()
+                .flex_row()
+                .items_center()
+                .gap_3()
+                .child(
+                    ui::button("显示提示")
+                        .variant(ui::ButtonVariant::Secondary)
+                        .on_press(move || state.toasts().show("已复制磁力链接")),
+                )
+                .child(
+                    text("3 秒后自动消失,指针悬停可暂停。")
+                        .text_xs()
+                        .text_color(move || theme().muted_foreground),
+                ),
+        ),
+    )
+}
+
+/// Avatars and list rows.
+fn rows() -> impl IntoElement {
+    section(
+        "列表行",
+        ui::card()
+            .gap(0.0)
+            .child(
+                ui::list_item("葬送的芙莉莲")
+                    .subtitle("樱都字幕组 · 更新至第 28 话")
+                    .leading(ui::avatar("芙"))
+                    .trailing(ui::badge("连载中", ui::BadgeTone::Neutral))
+                    .selected(true),
+            )
+            .child(
+                ui::list_item("蓦然回首 剧场版")
+                    .subtitle("ANi · 已完结")
+                    .leading(ui::avatar("蓦"))
+                    .trailing(ui::badge("已下载", ui::BadgeTone::Outline)),
+            )
+            .child(
+                ui::list_item("药屋少女的呢喃")
+                    .subtitle("喵萌奶茶屋 · 更新至第 12 话")
+                    .leading(ui::avatar("药")),
+            ),
+    )
+}
+
+/// Badges and progress bars, in their semantic tones.
+fn badges() -> impl IntoElement {
+    section(
+        "徽标与进度",
+        ui::card()
+            .gap(12.0)
+            .child(
+                view()
+                    .flex_row()
+                    .flex_wrap()
+                    .gap_2()
+                    .items_center()
+                    .child(ui::badge("12 话", ui::BadgeTone::Neutral))
+                    .child(ui::badge("2026 秋", ui::BadgeTone::Outline))
+                    .child(ui::badge("已完成", ui::BadgeTone::Success))
+                    .child(ui::badge("下载失败", ui::BadgeTone::Danger))
+                    .child(ui::avatar("樱"))
+                    .child(ui::avatar_icon()),
+            )
+            .child(ui::separator())
+            .child(ui::progress(42.0, "下载中"))
+            .child(ui::progress(100.0, "已完成").tone(ui::ProgressTone::Success)),
+    )
+}
+
+/// The empty and loading states every list needs.
+fn feedback() -> impl IntoElement {
+    section(
+        "反馈",
+        ui::card().gap(16.0).child(ui::empty_state(
+            ui::IconName::List,
+            "还没有订阅",
+            "在番剧详情页订阅字幕组后,新剧集会出现在这里。",
+        )),
+    )
+}
+
+/// Domain data rendered the way a screen does it: `bango-core` types turned
+/// into interface text at this boundary.
+fn domain() -> impl IntoElement {
+    let bangumi = Bangumi {
+        id: BangumiId::new(4111),
+        title: "葬送的芙莉莲".to_owned(),
+        kind: BangumiKind::Tv,
+        cover_url: None,
+        broadcast_day: Some(Weekday::Fri),
+        start_date: Some("2026-10-04T00:00:00".to_owned()),
+        updated_at: Some("更新至第 28 话".to_owned()),
+        description: None,
+        seasons: vec![bango_core::Season::new(
+            2026,
+            bango_core::SeasonName::Autumn,
+        )],
+        groups: vec![SubtitleGroup {
+            id: SubgroupId::new(615),
+            name: "樱都字幕组".to_owned(),
+            episode_count: 21,
+            latest_published_at: Some("2026-11-21T18:08:27".to_owned()),
+        }],
+    };
+    let mut card = ui::card()
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .child(
+                    text(bangumi.title.clone())
+                        .text_sm()
+                        .font_weight(FontWeight::SEMIBOLD),
+                )
+                .child(ui::badge(bangumi.kind.label(), ui::BadgeTone::Outline))
+                .child(
+                    text(
+                        bangumi
+                            .broadcast_day
+                            .map(|day| day.label())
+                            .unwrap_or_default(),
+                    )
+                    .text_xs()
+                    .text_color(move || theme().muted_foreground),
+                ),
+        )
+        .child(ui::separator());
+    for group in &bangumi.groups {
+        card = card.child(
+            view()
+                .flex_col()
+                .gap_1()
+                .child(
+                    text(group.name.clone())
+                        .text_xs()
+                        .text_color(move || theme().muted_foreground),
+                )
+                .child(
+                    text(format!(
+                        "{} 话 · {}",
+                        group.episode_count,
+                        group.latest_published_at.as_deref().unwrap_or("")
+                    ))
+                    .text_sm(),
+                ),
+        );
+    }
+    section("领域数据", card)
+}

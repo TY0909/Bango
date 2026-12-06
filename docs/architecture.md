@@ -1,0 +1,219 @@
+# 架构
+
+Bango 是纯 Rust 的 NSH 桌面应用(Windows / macOS / Linux)。
+这份文件说明分层、依赖方向,以及状态该放在哪里。
+
+## 三层
+
+NSH 本身分三层,应用只写最上面一层:
+
+| 层 | 由谁提供 | 内容 |
+|---|---|---|
+| 原语 | `nsh-core` | 宿主元素、样式、布局、渲染、响应式、环境 |
+| 行为组件 | `nsh_base` | 无外观的按钮、输入、菜单、弹层、导航、焦点、无障碍 |
+| 风格组件 | **本仓库的 `ui`** | 应用的设计系统,唯一读取主题 token 的地方 |
+
+功能代码只组合 `ui` 与 `nsh-core` 的布局原语(`view`、`text`、`scroll`、`List`),
+不直接给 `nsh_base` 控件写样式。
+
+## crate 与模块
+
+```
+crates/
+├── core/        bango-core:纯 Rust,不依赖 NSH
+│   ├── model.rs     领域模型(番剧、字幕组、剧集、星期)
+│   ├── season.rs    季度计算与数据源的季度命名
+│   └── api/         端点 URL、DTO、映射(纯函数,带测试)
+└── app/         唯一依赖 nsh-* 的 crate
+    ├── lib.rs       根组件 App、#[native_module]
+    ├── main.rs      cargo run 的桌面入口
+    ├── ui/          设计系统(见 docs/design.md)
+    ├── shell/       窗口内容、顶栏、导航栈、AppState
+    ├── components/  有领域语义的复用组件(如番剧卡片)
+    ├── data/        用 NSH 的 fetch 执行 bango-core 的请求
+    └── screens/     页面,一页一文件
+```
+
+依赖方向**只能向下**:
+
+```
+screens ──▶ shell ──▶ ui ──▶ nsh_base ──▶ nsh-core
+   │           │
+   └───────────┴─────▶ bango-core(纯领域)
+```
+
+`bango-core` 永远不依赖 NSH:它的测试用 `cargo test -p bango-core` 跑,
+不需要显示器,也不链接 GTK。任何"能抽离 UI 的规则"都放这里
+(季度计算、磁力链接解析、目录命名、排序、筛选)。
+
+## 和旧分层的区别
+
+旧项目按**技术**切 crate(`domain` / `source` / `storage` / `downloader` / `ui`),
+带来三个问题:
+
+1. `ui` 依赖不到领域类型,页面层被迫来回翻译;
+2. `app/services/` 变成传输、状态、副作用的混合桶,读一个流程要跨四个 crate;
+3. 每加一个功能都要同时改多个 crate,边界比功能还频繁变动。
+
+新结构按**变化原因**切:
+
+- `bango-core`:与界面无关的规则(谁都能测,不会被 UI 改动波及);
+- `app/ui`:视觉语言(只随设计变);
+- `app/screens`:一页一个文件(只随产品变);
+- `app/shell`:装配与全局状态(只随导航/窗口变)。
+
+页面是垂直切片:一个页面读 `AppState`、调用 `bango-core`、组合 `ui`,
+不需要跨 crate 拼装。等某个能力真的需要独立(例如下载引擎要被别的进程用),
+再拆 crate,而不是先按技术名词拆好。
+
+## 持久化
+
+- 用 NSH 的键值存储(`nsh_core::storage::Storage`):设备上是应用数据目录里的
+  `storage.json`,Web 上是 `localStorage`,测试里换成 `MemoryStorage`。
+  不手写文件、不自己拼路径。
+- 设置不是页面:`AppState.settings_open` 控制一个居中对话框(顶栏齿轮打开),
+  不进入导航栈;外观、下载目录、数据目录都在对话框里改。订阅卡片点击进入
+  番剧详情,取消订阅是卡片上的独立小动作。
+- 设置是**一个**键 `settings`(外观 + 下载目录),与订阅一样带版本号、
+  读不懂时另存 `settings.broken`。
+- 订阅是**一个**键 `subscriptions`,值是带版本号的 JSON 文档
+  (`bango-core::subscriptions` 负责编解码,纯函数可单测)。
+- 读到读不懂的文档时,先把它复制到 `subscriptions.broken` 再以空集运行,
+  绝不静默覆盖(旧文档可能是新版本或损坏)。
+- 写入失败(配额、设备拒绝)用 toast 说明;内存里的状态已经是新的,
+  下一次成功写入会覆盖。
+
+### Sheet 的样式归属
+
+`nsh_base::sheet()` 元素自身的 `style`/`class` 作用在**模态根**上(整窗大小),
+不是右侧面板;面板的宽度、背景与布局必须走 `popup_style`,遮罩走
+`backdrop_style`。否则抽屉会变成整窗白底(我们踩过一次)。
+
+抽屉还必须**常驻挂载**、由调用方用 `.open(..)` 控制开关:如果只在打开时放进
+树里,关闭时元素立即消失,退出动画不会播。`ui::sheet()` 的 `.open(..)` 就是
+为此而设。对话框的模态动画同理显式设为 `Fade`,不要用默认的 `Slide`。
+
+## 搜索
+
+- 搜索是**推入的页面**(key `search`),`AppState` 只存 query 与当前页号;
+  关掉页面即清空 query,不保留结果。结果页顶部复用首页的搜索框;番剧卡片按
+  `bangumiId` 去重后逐个拉详情,资源行与番剧卡片都用带 key 的 `each` 更新。
+- 请求用 `no-cache`:上游数据源缓存曾经把一次搜索的结果返回给另一个关键词,
+  这是旧项目踩过、这次实测复现过的坑。
+- 分页是服务端页:`hasMore` 恒为 false、`total` 是累计值,所以"还有下一页"
+  用 `本页条数 == 100` 判断。
+
+## 导航
+
+- 只有一个顶层页面(新番)。订阅、搜索、详情和按订阅的已下载页是**覆盖整窗的
+  二级页**,按打开的先后在 `nav_stack` 里堆叠:`on_dismiss` 弹回上一页;每页有
+  固定头部,详情页提供"返回上一页"和"回到主页"两个动作,其余页面只有返回。
+- 顶栏只在首页出现;二级页隐藏顶栏,避免把顶层导航带进下钻流程。
+- 页面的局部状态(详情页的字幕组筛选)由页面自己持有,离开页面即释放,
+  不进 `AppState`。
+- 设计系统页没有入口:开发构建用 `Cmd/Ctrl+Shift+D` 打开,release 不注册。
+- 剪贴板写入是异步答案(0.8 的 `Answer<ClipboardWrite>`):成功与失败分别
+  用 toast 报告,不假设一定成功。
+
+## 状态所有权
+
+状态放在能保持它正确的最窄位置:
+
+| 状态 | 归属 |
+|---|---|
+| 跨页面、跨窗口(订阅、设置、当前路由) | `shell::AppState` |
+| 页面内的临时状态(展开、滚动位置) | 该页面的组件 |
+| 可复用控件的行为状态(开关开合、弹层) | `nsh_base` 的元素 |
+| 跨启动的数据 | 存储(`nsh.json` 的 `dataDir` 下) |
+
+规则:
+
+- **`AppState` 的 signal 私有**,只导出读与改的方法。页面不能 `.set()`;
+- 受控值:调用方传入当前值,控件通过回调报告请求的变化,由归属者更新;
+- 持久行为用 `#[component]`(拥有 signal / effect / 任务),纯展示片段用普通函数;
+- 信号必须在**使用处**(绑定或闭包里)读取,不能在组件函数体里读一次就存成普通值;
+- 复合修改放在一个 `batch` 里,让 effect 与 computed 看到一致的状态。
+
+## 下载引擎
+
+- librqbit 跑在**自己的线程 + 自己的 tokio runtime** 上,不与 NSH 引擎共享;
+  界面不跨线程读它。
+- 引擎把 `Snapshot`(任务列表 + 提示语 + 启动错误)发布在一个 `Mutex` 里,
+  UI 用 700ms 的定时器轮询,变更时写入 signal。这样引擎线程从不碰 NSH 的
+  signal(`!Send`),也不需要 unsafe。
+- 首次下载时懒启动,不下载就不绑定端口;`cancel` 对"还在取元信息"的任务
+  也生效(取消集合,加完后立刻删除)。
+- 目录:默认下载目录是 `~/Videos`;详情页的下载进入
+  `<下载目录>/<番剧>-<字幕组>/<安全化标题>`,搜索页下载进入
+  `<下载目录>/<安全化标题>`;会话与续传数据固定在 `<dataDir>/torrents`;
+  磁力链接会补上内置 tracker 列表。
+- 自动下载用订阅的剧集接口做检查:首次只记录基线,之后按包含/排除规则把新集
+  加入同一订阅目录;启动后与每 15 分钟检查一次,保存设置时也会很快检查。
+- 关闭窗口隐藏到托盘,退出走托盘菜单或设置里的「退出」;`magnet:` 链接与
+  `.torrent` 文件通过 `nsh.json` 声明并由 `next_url_scheme_open` /
+  `next_open_files` 交给下载引擎。
+
+## 开发与 `nsh run` 的一致性
+
+`cargo run` 是平时最快的启动方式,但 NSH 只把主题、资源目录和 UI set 交给
+`nsh run`/打包器,所以 `main.rs` 自己补齐同样三件事:
+
+- `Root::tokens(theme_overrides(include_str!("theme.json")))`——与 `nsh.json`
+  的 `"theme"` 同一份文件;
+- `Root::app_id("app.bango.desktop")`——数据目录、存储与 `nsh run` 一致
+  (缺少它时 `cargo run` 会落到 `…/default`);
+- `set_ui_sets(vec![nsh_base::registry(), bango_app::registry()])`——组件
+  注册表;图标不经过 assets,而是 `nsh-icon-lucide` 的 SVG 数据 URI(见
+  `docs/design.md`)。
+
+窗口尺寸、标题、单实例在 `nsh.json` 的 `"window"` 与顶层键里,`cargo run`
+用 `main.rs` 的同名 `AppOptions` 值,两边保持一致。
+
+## 调试界面
+
+界面问题要在**没有其他窗口**的环境里看:独立 Xvfb 显示 + 截图,不受窗口管理器
+与其它应用干扰。
+
+```sh
+Xvfb :99 -screen 0 1440x900x24 -nolisten tcp &
+DISPLAY=:99 GDK_BACKEND=x11 cargo run &
+DISPLAY=:99 import -window root /tmp/shot.png
+```
+
+## 数据层
+
+- 端点 URL、线上 JSON 的形状(DTO)与映射都在 `bango-core/src/api/`,
+  全部是字符串进、领域类型出的纯函数,用固定 fixture 单测。
+- `app/src/data/` 只负责"发请求":用 `nsh_core::prelude::fetch` 拿字节,
+  检查状态码,交给 mapper。它没有自己的解析逻辑。
+- 页面用 `resource` 持有结果:加载中、错误、空、有数据四种状态都在
+  界面里,错误有"重试"(`refetch`)。
+
+## 异步与副作用
+
+- 网络与磁盘用 NSH 的服务:`fetch`(原生 async)、`blocking`(线程上的同步调用)、
+  `resource`(带加载状态、保留旧值、丢弃过期结果);
+- 异步工作从事件、effect 或 resource 启动,**不作为组件函数体的无条件副作用**;
+- 失败要显示在界面里(空态 / 错误态 / 重试),不能只写日志;
+- 任务、定时器、按键绑定随其归属者结束。
+
+## 测试
+
+| 层 | 命令 | 内容 |
+|---|---|---|
+| 领域规则 | `cargo test -p bango-core` | 季度、解析、命名、排序 |
+| 界面行为 | `nsh test` | `App.test.tsx`:像用户一样按压、输入,断言屏幕文本 |
+| 页面 + 桩网络 | `cargo test -p app` | `tests/home.rs`:真实引擎与布局,`StubNetwork` 应答 |
+| 真实网络 | `cargo test -p app --test home -- --ignored` | `UreqNetwork` 请求数据源真实接口(默认跳过) |
+| 真实平台 | `nsh test --target linux` | 焦点、键盘、滚动等平台行为 |
+| 静态检查 | `nsh check` | Rust crate + TSX 测试的类型检查 |
+
+界面测试选择器优先用语义(`role:button[保存]`、`label:搜索番剧`),
+不用坐标;网络与时间用 `StubNetwork` 与手动时钟,不等待真实 IO。
+
+## 清单文件
+
+- `nsh.json`:应用元数据、`rust` crate 列表、根组件、主题、单实例。
+  `version` 必须与 `Cargo.toml` 的 workspace 版本一致。
+- `theme.json`:全部设计 token,是视觉的唯一来源。
+- `crates/app/assets/`:随 crate 打进去的资源(SVG 图标、应用图标)。

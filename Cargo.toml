@@ -1,0 +1,33 @@
+[workspace]
+resolver = "2"
+members = ["crates/app", "crates/core"]
+default-members = ["crates/app"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[workspace.dependencies]
+librqbit = { version = "9.0.1", default-features = false, features = ["rust-tls"] }
+nsh-base = { version = "0.8.1", default-features = false }
+nsh-icon = "0.2.4"
+nsh-icon-lucide = "0.2.4"
+nsh-core = "0.8.1"
+nsh-engine = { version = "0.8.1", default-features = false }
+nsh-platform-linux = { version = "0.8.1", default-features = false, features = ["net", "svg"] }
+nsh-platform-macos = { version = "0.8.1", default-features = false, features = ["svg"] }
+nsh-platform-windows = { version = "0.8.1", default-features = false, features = ["net", "svg"] }
+nsh-testing = { version = "0.8.1", default-features = false, features = ["live"] }
+serde = { version = "1", features = ["derive"] }
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time"] }
+serde_json = "1"
+url = "2"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
