@@ -15,10 +15,12 @@ mod downloads_sheet;
 mod import;
 mod state;
 mod top_bar;
+mod tray;
 
 pub use import::{import_args, import_file, import_url, quit_app, show_main_window};
 pub use state::{AppState, Route, UpdateStatus};
 pub use top_bar::downloads_trigger;
+pub use tray::setup_tray;
 
 use dialogs::{about_dialog, settings_dialog};
 use downloads_sheet::downloads_sheet;

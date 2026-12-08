@@ -6,11 +6,8 @@
 //! import, kept so the root can be embedded later without restructuring.
 
 use nsh_core::desktop::{QuitMode, WindowAttributes};
-use nsh_core::element::desktop::{
-    MenuItem, current_window, set_quit_mode, set_tray, tray, window as app_window,
-};
+use nsh_core::element::desktop::{current_window, set_quit_mode, window as app_window};
 use nsh_core::prelude::*;
-use nsh_icon_lucide::Lucide;
 
 mod components;
 mod data;
@@ -71,22 +68,7 @@ pub fn App() -> impl IntoElement {
             let window = current_window();
             let close_window = window.clone();
             window.on_close_press(move |_| close_window.hide());
-            let sheet = state;
-            set_tray(
-                tray()
-                    .icon(Lucide::Download.src())
-                    .tooltip("Bango")
-                    .menu([
-                        MenuItem::new("显示 Bango").on_select(shell::show_main_window),
-                        MenuItem::new("下载中心").on_select(move || {
-                            shell::show_main_window();
-                            sheet.set_sheet_open(true);
-                        }),
-                        MenuItem::separator(),
-                        MenuItem::new("退出 Bango").on_select(shell::quit_app),
-                    ])
-                    .on_click(|_| shell::show_main_window()),
-            );
+            shell::setup_tray(state);
         }
         shell::shell(state)
     };
