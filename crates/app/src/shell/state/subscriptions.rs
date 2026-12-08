@@ -2,7 +2,8 @@
 //! document is kept.
 
 use bango_core::{
-    BangumiId, SubgroupId, Subscription, Subscriptions, subscriptions as subscription_store,
+    AutoDownloadMode, BangumiId, SubgroupId, Subscription, Subscriptions,
+    subscriptions::{self as subscription_store, select_episodes_for_auto},
 };
 use nsh_core::prelude::*;
 use nsh_core::storage::Storage;
@@ -178,13 +179,13 @@ impl AppState {
         self.pending_auto_download.set(None);
     }
 
-    /// Keeps the automatic download settings of `subscription`.
-    /// When `download_existing` is true, immediately queues all matching
-    /// episodes not already downloaded.
+    /// Keeps the automatic download mode and custom rules of `subscription`.
+    /// When `download_existing` is true and automatic downloading is active,
+    /// immediately queues all matching episodes not already downloaded.
     pub fn save_auto_download(
         &self,
         subscription: &Subscription,
-        auto_download: bool,
+        mode: AutoDownloadMode,
         include: String,
         exclude: String,
         download_existing: bool,
@@ -194,7 +195,7 @@ impl AppState {
         if all.update_auto(
             subscription.bangumi_id,
             subscription.group_id,
-            auto_download,
+            mode,
             include.clone(),
             exclude.clone(),
         ) {
@@ -206,7 +207,13 @@ impl AppState {
             self.toasts().show("自动下载设置已保存");
         }
         self.pending_auto_download.set(None);
-        if !auto_download {
+        let global_prefs = self.auto_download_prefs();
+        let active = match mode {
+            AutoDownloadMode::Custom => true,
+            AutoDownloadMode::Disabled => false,
+            AutoDownloadMode::Inherit => global_prefs.enabled,
+        };
+        if !active {
             return;
         }
         if download_existing {
@@ -244,9 +251,9 @@ impl AppState {
         }
     }
 
-    /// Downloads existing episodes matching `subscription`'s rules that are not
-    /// already active, in the completed ledger, or already present on disk, and
-    /// advances the baseline so they are not re-queued.
+    /// Downloads existing episodes matching `subscription`'s effective rules
+    /// (deduplicated per episode) that are not already active, in the
+    /// completed ledger, or already present on disk, and advances the baseline.
     fn backfill_existing(&self, subscription: Subscription, episodes: Vec<bango_core::Episode>) {
         let folder = self.subscription_folder(&subscription);
         let local_episodes = crate::data::library::local_episode_labels(&folder);
@@ -254,12 +261,17 @@ impl AppState {
             .iter()
             .filter_map(|episode| episode.published_at.clone())
             .max();
+        let global_prefs = self.auto_download_prefs();
+        let selected = select_episodes_for_auto(
+            &episodes,
+            subscription.effective_mode(),
+            &subscription.auto_download_include,
+            &subscription.auto_download_exclude,
+            &global_prefs,
+        );
         let mut added = 0usize;
         let mut skipped = 0usize;
-        for episode in &episodes {
-            if !subscription.wants(&episode.title) {
-                continue;
-            }
+        for episode in selected {
             let Some(magnet) = episode.magnet.clone() else {
                 continue;
             };
@@ -294,11 +306,26 @@ impl AppState {
         }
     }
 
+    /// Whether a subscription update check is currently in flight.
+    pub fn is_checking_subscriptions(&self) -> bool {
+        self.auto_checking.get()
+    }
+
     /// Checks every subscription for episodes newer than its last check.
     /// The first check only records the newest episode; later ones download
     /// what the automatic rules accept, and every subscription gets the new
     /// episode badge.
     pub fn check_subscriptions(&self) {
+        self.run_subscription_check(false);
+    }
+
+    /// Manually checks every subscription for new episodes and reports progress
+    /// and outcome toasts to the user.
+    pub fn check_subscriptions_now(&self) {
+        self.run_subscription_check(true);
+    }
+
+    fn run_subscription_check(&self, announce: bool) {
         if self.auto_checking.get() {
             return;
         }
@@ -307,8 +334,15 @@ impl AppState {
             return;
         }
         self.auto_checking.set(true);
+        if announce {
+            self.toasts().show("正在检查新剧集…");
+        }
         let state = *self;
         spawn(async move {
+            let mut total_new = 0usize;
+            let mut total_added = 0usize;
+            let mut succeeded = 0usize;
+            let mut failed = 0usize;
             for subscription in subscriptions {
                 let Some(current) = state
                     .subscriptions()
@@ -317,54 +351,98 @@ impl AppState {
                 else {
                     continue;
                 };
-                if let Ok(episodes) =
-                    crate::data::catalog::episodes(current.bangumi_id, Some(current.group_id)).await
+                match crate::data::catalog::episodes(current.bangumi_id, Some(current.group_id))
+                    .await
                 {
-                    state.apply_auto_check(current, episodes);
+                    Ok(episodes) => {
+                        succeeded += 1;
+                        let (new_count, added) = state.apply_auto_check(current, episodes);
+                        total_new += new_count;
+                        total_added += added;
+                    }
+                    Err(_) => {
+                        failed += 1;
+                    }
                 }
             }
             state.auto_checking.set(false);
+            if total_added > 0 {
+                state
+                    .toasts()
+                    .show(format!("自动下载：新增 {total_added} 集"));
+            } else if announce {
+                if total_new > 0 {
+                    state.toasts().show(format!("发现 {total_new} 集新剧集"));
+                } else if failed > 0 && succeeded == 0 {
+                    state.toasts().show("检查新剧集失败，请稍后重试");
+                } else {
+                    state.toasts().show("已是最新，暂无新剧集");
+                }
+            }
         });
     }
 
-    /// Judges one automatic subscription's fetched episodes.
-    fn apply_auto_check(&self, subscription: Subscription, episodes: Vec<bango_core::Episode>) {
+    /// Judges one subscription's fetched episodes against its effective rules,
+    /// returning `(new_count, added)`.
+    fn apply_auto_check(
+        &self,
+        subscription: Subscription,
+        episodes: Vec<bango_core::Episode>,
+    ) -> (usize, usize) {
         let Some(latest) = episodes
             .iter()
             .filter_map(|episode| episode.published_at.clone())
             .max()
         else {
-            return;
+            return (0, 0);
         };
         let Some(since) = subscription.auto_since.clone() else {
             self.remember_auto_since(&subscription, latest);
-            return;
+            return (0, 0);
         };
-        let folder = self.subscription_folder(&subscription);
-        let mut new_count = 0usize;
+        let newer_episodes: Vec<bango_core::Episode> = episodes
+            .into_iter()
+            .filter(|episode| {
+                episode
+                    .published_at
+                    .as_deref()
+                    .is_some_and(|published| published > since.as_str())
+            })
+            .collect();
+        let new_count = newer_episodes.len();
         let mut added = 0usize;
-        for episode in &episodes {
-            let newer = episode
-                .published_at
-                .as_deref()
-                .is_some_and(|published| published > since.as_str());
-            if !newer {
-                continue;
-            }
-            new_count += 1;
-            let Some(magnet) = episode.magnet.clone() else {
-                continue;
-            };
-            if !subscription.wants(&episode.title) {
-                continue;
-            }
-            self.downloads().add_episode(
-                episode.title.clone(),
-                magnet,
-                episode.torrent.clone(),
-                folder.clone(),
+        let global_prefs = self.auto_download_prefs();
+        if new_count > 0 && subscription.is_auto_active(&global_prefs) {
+            let folder = self.subscription_folder(&subscription);
+            let local_episodes = crate::data::library::local_episode_labels(&folder);
+            let selected = select_episodes_for_auto(
+                &newer_episodes,
+                subscription.effective_mode(),
+                &subscription.auto_download_include,
+                &subscription.auto_download_exclude,
+                &global_prefs,
             );
-            added += 1;
+            for episode in selected {
+                let Some(magnet) = episode.magnet.clone() else {
+                    continue;
+                };
+                let on_disk = bango_core::release::parse_release(&episode.title)
+                    .episode
+                    .is_some_and(|ep| local_episodes.contains(&ep));
+                if on_disk
+                    || self.downloads().task_for_magnet(&magnet).is_some()
+                    || self.downloads().completed_for_magnet(&magnet).is_some()
+                {
+                    continue;
+                }
+                self.downloads().add_episode(
+                    episode.title.clone(),
+                    magnet,
+                    episode.torrent.clone(),
+                    folder.clone(),
+                );
+                added += 1;
+            }
         }
         if new_count > 0 {
             let key = (subscription.bangumi_id.get(), subscription.group_id.get());
@@ -375,9 +453,7 @@ impl AppState {
         if latest > since {
             self.remember_auto_since(&subscription, latest);
         }
-        if added > 0 {
-            self.toasts().show(format!("自动下载:新增 {added} 集"));
-        }
+        (new_count, added)
     }
 
     /// Keeps the newest already-seen episode of an automatic subscription.

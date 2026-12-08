@@ -54,6 +54,7 @@ pub fn select(
     );
     let trigger_labels = labels.clone();
     let trigger = view()
+        .w_full()
         .h(px(tokens::control_md()))
         .px_3()
         .flex_row()
@@ -62,8 +63,9 @@ pub fn select(
         .gap_2()
         .rounded(tokens::radius())
         .border_1()
-        .border_color(move || theme().border)
-        .bg(move || theme().background)
+        .border_color(move || theme().input)
+        .bg(move || theme().card)
+        .hover(|style| style.bg(move || theme().accent))
         .child(
             text(move || {
                 let current = value();
@@ -86,6 +88,7 @@ pub fn select(
         .value(move || SelectValue::Controlled(Some(value())))
         .placeholder(Some(placeholder.into()))
         .accessibility_label(placeholder)
+        .focus_visible(tokens::focus_ring)
         .trigger(trigger)
         .popup_style(move |s| {
             s.p(px(tokens::menu_pad()))

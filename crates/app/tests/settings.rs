@@ -150,3 +150,75 @@ fn checking_for_updates_shows_error_on_http_failure() {
     app.wait_for("更新失败：服务器返回 HTTP 503")
         .expect("error status is shown");
 }
+
+#[test]
+fn global_auto_download_prefs_are_kept() {
+    let storage = MemoryStorage::new(Vec::<(String, String)>::new());
+    let mut app = start(storage.clone());
+    open_settings(&mut app);
+
+    assert!(
+        app.screen().accessibility_state("立即检查").is_err(),
+        "manual episode check button moved out of settings"
+    );
+    assert_eq!(
+        app.screen()
+            .accessibility_state("role:switch[自动下载新剧集]")
+            .expect("switch is there")
+            .checked,
+        Some(nsh_core::Checked::True),
+        "global auto download switch is enabled by default"
+    );
+    app.wait_for("字幕语言")
+        .expect("language segmented row is visible by default");
+    assert!(
+        app.screen()
+            .selected("role:tab[简体]")
+            .expect("default language tab is there"),
+        "default language is simplified"
+    );
+    assert!(
+        app.screen()
+            .selected("role:tab[1080p]")
+            .expect("default resolution tab is there"),
+        "default resolution is 1080p"
+    );
+    app.press("role:tab[繁体]")
+        .expect("traditional language tab can be selected");
+    app.press("role:switch[自动下载新剧集]")
+        .expect("global auto download switch can be toggled off");
+
+    let kept = storage
+        .entries()
+        .get("settings")
+        .cloned()
+        .expect("settings kept");
+    assert!(kept.contains("\"enabled\":false"), "kept: {kept}");
+    assert!(
+        kept.contains("\"language\":\"traditional\""),
+        "kept: {kept}"
+    );
+    assert!(kept.contains("\"resolution\":\"p1080\""), "kept: {kept}");
+    drop(app);
+
+    let mut app = start(storage);
+    open_settings(&mut app);
+    assert_eq!(
+        app.screen()
+            .accessibility_state("role:switch[自动下载新剧集]")
+            .expect("switch is there")
+            .checked,
+        Some(nsh_core::Checked::False),
+        "global auto download switch remains disabled across restart"
+    );
+    app.press("role:switch[自动下载新剧集]")
+        .expect("global auto download switch can be re-enabled");
+    app.wait_for("字幕语言")
+        .expect("language segmented row reappears");
+    assert!(
+        app.screen()
+            .selected("role:tab[繁体]")
+            .expect("traditional tab stays selected"),
+        "kept language preference remains selected"
+    );
+}

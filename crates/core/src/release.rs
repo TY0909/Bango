@@ -4,15 +4,48 @@
 //! Pure string rules with no external regex dependency so tests run in
 //! microseconds.
 
+/// Canonical subtitle language classification extracted from a release title.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReleaseLanguage {
+    /// Simplified Chinese + Japanese dual subtitles (`简日`, `JPSC`, `CHS_JPN`).
+    SimplifiedJapanese,
+    /// Traditional Chinese + Japanese dual subtitles (`繁日`, `JPTC`, `CHT_JPN`).
+    TraditionalJapanese,
+    /// Dual Simplified & Traditional Chinese (`简繁`, `CHS_CHT`, `B-Global`).
+    BothChinese,
+    /// Simplified Chinese (`简体`, `简中`, `CHS`, `SC`).
+    Simplified,
+    /// Traditional Chinese (`繁体`, `繁中`, `CHT`, `BIG5`, `TC`, `Baha`).
+    Traditional,
+    /// Explicitly marked as lacking Chinese subtitles (`无中文字幕`, `生肉`).
+    NoChinese,
+}
+
+impl ReleaseLanguage {
+    /// Short display label used in badges and logs.
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::SimplifiedJapanese => "简日",
+            Self::TraditionalJapanese => "繁日",
+            Self::BothChinese => "简繁",
+            Self::Simplified => "简体",
+            Self::Traditional => "繁体",
+            Self::NoChinese => "无中字",
+        }
+    }
+}
+
 /// Structured metadata extracted from a fansub release title.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ParsedRelease {
     /// Human-readable episode label, e.g. `"第 07 话"`, `"01-12 合集"`, `"OVA"`.
     pub episode: Option<String>,
-    /// Video resolution, e.g. `"2160p"`, `"1080p"`, `"720p"`.
+    /// Video resolution, e.g. `"4320p"`, `"2160p"`, `"1080p"`, `"720p"`.
     pub resolution: Option<&'static str>,
-    /// Subtitle language tag, e.g. `"简日"`, `"繁日"`, `"简体"`, `"繁体"`, `"简繁"`.
+    /// Subtitle language tag for display (`None` when unknown or no Chinese subtitles).
     pub language: Option<&'static str>,
+    /// Structured subtitle language classification, including explicit `NoChinese`.
+    pub language_kind: Option<ReleaseLanguage>,
     /// Container format, e.g. `"MP4"`, `"MKV"`.
     pub format: Option<&'static str>,
 }
@@ -31,16 +64,22 @@ impl ParsedRelease {
 /// fansub release title.
 pub fn parse_release(title: &str) -> ParsedRelease {
     let lower = title.to_ascii_lowercase();
+    let language_kind = extract_language(title);
+    let language =
+        language_kind.and_then(|kind| (kind != ReleaseLanguage::NoChinese).then_some(kind.label()));
     ParsedRelease {
         episode: extract_episode(title),
         resolution: extract_resolution(&lower),
-        language: extract_language(title, &lower),
+        language,
+        language_kind,
         format: extract_format(&lower),
     }
 }
 
 fn extract_resolution(lower: &str) -> Option<&'static str> {
-    if lower.contains("2160p") || lower.contains("3840x2160") || has_word(lower, "4k") {
+    if lower.contains("4320p") || has_word(lower, "8k") {
+        Some("4320p")
+    } else if lower.contains("2160p") || lower.contains("3840x2160") || has_word(lower, "4k") {
         Some("2160p")
     } else if lower.contains("1080p") || lower.contains("1920x1080") {
         Some("1080p")
@@ -51,46 +90,150 @@ fn extract_resolution(lower: &str) -> Option<&'static str> {
     }
 }
 
-fn extract_language(raw: &str, lower: &str) -> Option<&'static str> {
-    if raw.contains("简日")
-        || raw.contains("简中内嵌")
-        || lower.contains("chs&jpn")
+fn normalize_hanzi(raw: &str) -> String {
+    raw.chars()
+        .map(|ch| match ch {
+            '簡' => '简',
+            '體' => '体',
+            '雙' => '双',
+            '語' => '语',
+            '內' => '内',
+            '無' => '无',
+            other => other,
+        })
+        .collect()
+}
+
+fn has_gb_language_token(lower: &str) -> bool {
+    let bytes = lower.as_bytes();
+    for (idx, _) in lower.match_indices("gb") {
+        let before_ok = idx == 0 || !bytes[idx - 1].is_ascii_alphanumeric();
+        let after_idx = idx + 2;
+        let after_ok = after_idx == bytes.len() || !bytes[after_idx].is_ascii_alphanumeric();
+        if !before_ok || !after_ok {
+            continue;
+        }
+        // Ignore file size indicators like "2 GB" or "1.5 GB".
+        let mut cursor = idx;
+        while cursor > 0 && bytes[cursor - 1].is_ascii_whitespace() {
+            cursor -= 1;
+        }
+        if cursor > 0 && bytes[cursor - 1].is_ascii_digit() {
+            continue;
+        }
+        return true;
+    }
+    false
+}
+
+fn extract_language(raw: &str) -> Option<ReleaseLanguage> {
+    let norm = normalize_hanzi(raw);
+    if norm.contains("无中文字幕")
+        || norm.contains("无中字")
+        || norm.contains("无字幕")
+        || norm.contains("生肉")
+    {
+        return Some(ReleaseLanguage::NoChinese);
+    }
+
+    let lower = norm.to_ascii_lowercase();
+    let words: Vec<&str> = split_words(&lower).collect();
+    let has = |needle: &str| words.contains(&needle);
+
+    let has_sc = norm.contains("简日")
+        || norm.contains("日简")
+        || norm.contains("简体")
+        || norm.contains("简中")
+        || norm.contains("简内嵌")
+        || norm.contains("简内封")
+        || norm.contains("简外挂")
+        || lower.contains("jpsc")
+        || lower.contains("scjp")
         || lower.contains("chs_jp")
         || lower.contains("chs+jp")
+        || lower.contains("chs&jp")
+        || lower.contains("chs-jp")
+        || lower.contains("sc_jp")
+        || lower.contains("sc+jp")
         || lower.contains("sc&jp")
-    {
-        Some("简日")
-    } else if raw.contains("繁日")
-        || lower.contains("cht&jpn")
+        || lower.contains("sc-jp")
+        || has("chs")
+        || has("sc")
+        || has_gb_language_token(&lower);
+
+    let has_tc = norm.contains("繁日")
+        || norm.contains("日繁")
+        || norm.contains("繁体")
+        || norm.contains("繁中")
+        || norm.contains("繁内嵌")
+        || norm.contains("繁内封")
+        || norm.contains("繁外挂")
+        || lower.contains("jptc")
+        || lower.contains("tcjp")
         || lower.contains("cht_jp")
         || lower.contains("cht+jp")
+        || lower.contains("cht&jp")
+        || lower.contains("cht-jp")
+        || lower.contains("tc_jp")
+        || lower.contains("tc+jp")
         || lower.contains("tc&jp")
-    {
-        Some("繁日")
-    } else if raw.contains("简繁")
-        || raw.contains("繁简")
-        || lower.contains("chs&cht")
-        || lower.contains("chs_cht")
-        || lower.contains("sc&tc")
-    {
-        Some("简繁")
-    } else if raw.contains("简体")
-        || raw.contains("简中")
-        || has_word(lower, "chs")
-        || has_word(lower, "gb")
-        || has_word(lower, "sc")
-    {
-        Some("简体")
-    } else if raw.contains("繁体")
-        || raw.contains("繁中")
-        || has_word(lower, "cht")
-        || has_word(lower, "big5")
-        || has_word(lower, "tc")
-    {
-        Some("繁体")
-    } else {
-        None
+        || lower.contains("tc-jp")
+        || has("cht")
+        || has("big5")
+        || has("tc");
+
+    let has_both_marker = norm.contains("简繁")
+        || norm.contains("繁简")
+        || norm.contains("简&繁")
+        || norm.contains("繁&简")
+        || norm.contains("简/繁")
+        || norm.contains("繁/简")
+        || norm.contains("简+繁")
+        || norm.contains("繁+简")
+        || norm.contains("简_繁")
+        || norm.contains("繁_简")
+        || norm.contains("多国字幕")
+        || norm.contains("多语字幕");
+
+    if has_both_marker || (has_sc && has_tc) {
+        return Some(ReleaseLanguage::BothChinese);
     }
+
+    let has_jp = norm.contains("简日")
+        || norm.contains("繁日")
+        || norm.contains("日简")
+        || norm.contains("日繁")
+        || norm.contains("双语")
+        || lower.contains("jpsc")
+        || lower.contains("jptc")
+        || lower.contains("scjp")
+        || lower.contains("tcjp")
+        || has("jp")
+        || has("jpn");
+
+    if has_sc {
+        return Some(if has_jp {
+            ReleaseLanguage::SimplifiedJapanese
+        } else {
+            ReleaseLanguage::Simplified
+        });
+    }
+    if has_tc {
+        return Some(if has_jp {
+            ReleaseLanguage::TraditionalJapanese
+        } else {
+            ReleaseLanguage::Traditional
+        });
+    }
+
+    if has("baha") {
+        return Some(ReleaseLanguage::Traditional);
+    }
+    if lower.contains("b-global") || has("bglobal") {
+        return Some(ReleaseLanguage::BothChinese);
+    }
+
+    None
 }
 
 fn extract_format(lower: &str) -> Option<&'static str> {
@@ -366,5 +509,60 @@ mod tests {
         let parsed = parse_release("[Group] Title [2026][1080p][简日][MKV]");
         assert_eq!(parsed.episode, None);
         assert_eq!(parsed.tags(), vec!["1080p", "简日", "MKV"]);
+    }
+
+    #[test]
+    fn handles_real_world_fansub_language_quirks() {
+        // [简繁日内封] must not be misclassified as 繁日
+        let both_jp = parse_release("[北宇治字幕组] 某番 [07][WebRip][简繁日内封]");
+        assert_eq!(both_jp.language_kind, Some(ReleaseLanguage::BothChinese));
+
+        // Reversed [CHT_CHS] must resolve to BothChinese
+        let rev = parse_release("[Lilith-Raws] 某番 - 07 [1080p][CHT_CHS][MKV]");
+        assert_eq!(rev.language_kind, Some(ReleaseLanguage::BothChinese));
+
+        // Traditional Hanzi forms
+        let trad_chars = parse_release("[某某字幕組] 某番 [07][1080p][繁體][MP4]");
+        assert_eq!(trad_chars.language_kind, Some(ReleaseLanguage::Traditional));
+        let simp_jp_trad = parse_release("[某某字幕組] 某番 [07][1080p][簡日雙語][MP4]");
+        assert_eq!(
+            simp_jp_trad.language_kind,
+            Some(ReleaseLanguage::SimplifiedJapanese)
+        );
+
+        // Compact JPSC / JPTC tags
+        assert_eq!(
+            parse_release("[霜庭云花Sub] 某番 [07][1080P][JPSC][MP4]").language_kind,
+            Some(ReleaseLanguage::SimplifiedJapanese)
+        );
+        assert_eq!(
+            parse_release("[霜庭云花Sub] 某番 [07][1080P][JPTC][MP4]").language_kind,
+            Some(ReleaseLanguage::TraditionalJapanese)
+        );
+
+        // Platform source fallbacks and multi-sub
+        assert_eq!(
+            parse_release("[黒ネズミたち] 某番 - 09 (Baha 1920x1080 AVC AAC MP4)").language_kind,
+            Some(ReleaseLanguage::Traditional)
+        );
+        assert_eq!(
+            parse_release("[黒ネズミたち] 某番 - 09 (B-Global 1920x1080 HEVC AAC MKV)")
+                .language_kind,
+            Some(ReleaseLanguage::BothChinese)
+        );
+        assert_eq!(
+            parse_release("[Zzz] Cyberpunk [2160p][日英双语-多国字幕]").language_kind,
+            Some(ReleaseLanguage::BothChinese)
+        );
+
+        // Explicit no-Chinese marker and 8K resolution
+        let no_zh = parse_release("[沸班亚马] 柯南 [8K_4320p][无中文字幕]");
+        assert_eq!(no_zh.resolution, Some("4320p"));
+        assert_eq!(no_zh.language_kind, Some(ReleaseLanguage::NoChinese));
+        assert_eq!(no_zh.language, None);
+
+        // File size "2 GB" must not trigger Simplified GB token
+        let size_gb = parse_release("[Group] Movie 1080p 2 GB HEVC MKV");
+        assert_eq!(size_gb.language_kind, None);
     }
 }

@@ -1,6 +1,9 @@
 //! The settings the user chose and how they are kept.
 
-use bango_core::{AppearanceMode, Settings, settings as settings_store};
+use std::time::Duration;
+
+use bango_core::{AppearanceMode, AutoDownloadPrefs, Settings, settings as settings_store};
+use nsh_core::prelude::set_timeout;
 use nsh_core::storage::Storage;
 
 use super::AppState;
@@ -78,6 +81,29 @@ impl AppState {
         self.downloads
             .set_upload_limit(settings_store::upload_limit_bps(kbps));
         self.save_settings();
+    }
+
+    /// Global automatic download preferences applied to inheriting subscriptions.
+    pub fn auto_download_prefs(&self) -> AutoDownloadPrefs {
+        self.settings.get().auto_download
+    }
+
+    /// Updates global automatic download preferences and saves them immediately.
+    /// Turning global auto-download on triggers a subscription check shortly after.
+    pub fn set_auto_download_prefs(&self, prefs: AutoDownloadPrefs) {
+        let was_enabled = self.settings.get_untracked().auto_download.enabled;
+        let enabled_now = prefs.enabled;
+        self.settings
+            .update(|settings| settings.auto_download = prefs);
+        self.save_settings();
+        if !was_enabled && enabled_now {
+            let state = *self;
+            self.root_owner.run(|| {
+                set_timeout(Duration::from_millis(300), move || {
+                    state.check_subscriptions();
+                });
+            });
+        }
     }
 
     /// Keeps the settings, saying so when the device refuses them.

@@ -26,7 +26,7 @@ pub fn secondary_header(
     on_back: impl Fn() + 'static,
     on_home: Option<Box<dyn Fn()>>,
 ) -> impl IntoElement {
-    secondary_header_with_center(state, on_back, on_home, None)
+    secondary_header_slots(state, on_back, on_home, None, None)
 }
 
 /// The pinned header of a secondary page with an optional centered slot
@@ -36,6 +36,27 @@ pub fn secondary_header_with_center(
     on_back: impl Fn() + 'static,
     on_home: Option<Box<dyn Fn()>>,
     center: Option<AnyElement>,
+) -> impl IntoElement {
+    secondary_header_slots(state, on_back, on_home, center, None)
+}
+
+/// The pinned header of a secondary page with an extra action placed before
+/// the downloads-center trigger on the right.
+pub fn secondary_header_with_trailing(
+    state: AppState,
+    on_back: impl Fn() + 'static,
+    on_home: Option<Box<dyn Fn()>>,
+    trailing: AnyElement,
+) -> impl IntoElement {
+    secondary_header_slots(state, on_back, on_home, None, Some(trailing))
+}
+
+fn secondary_header_slots(
+    state: AppState,
+    on_back: impl Fn() + 'static,
+    on_home: Option<Box<dyn Fn()>>,
+    center: Option<AnyElement>,
+    trailing: Option<AnyElement>,
 ) -> impl IntoElement {
     let mut left = view()
         .flex_1()
@@ -58,13 +79,15 @@ pub fn secondary_header_with_center(
     if let Some(center) = center {
         row = row.child(center);
     }
-    row = row.child(
-        view()
-            .flex_1()
-            .flex_row()
-            .items_center()
-            .justify_end()
-            .child(downloads_trigger(state)),
-    );
+    let mut right = view()
+        .flex_1()
+        .flex_row()
+        .items_center()
+        .justify_end()
+        .gap_2();
+    if let Some(trailing) = trailing {
+        right = right.child(trailing);
+    }
+    row = row.child(right.child(downloads_trigger(state)));
     view().w_full().flex_col().child(row).child(ui::separator())
 }

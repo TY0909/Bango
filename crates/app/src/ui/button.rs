@@ -221,8 +221,7 @@ impl IconButton {
     }
 }
 
-/// The styles shared by every variant: radius, focus ring, disabled look,
-/// and subtle state transitions.
+/// The styles shared by every variant: radius, focus ring, disabled look.
 fn shell(element: nsh_base::ButtonElement, variant: ButtonVariant) -> nsh_base::ButtonElement {
     let element = element
         .rounded(tokens::radius())
@@ -236,28 +235,13 @@ fn shell(element: nsh_base::ButtonElement, variant: ButtonVariant) -> nsh_base::
         None => element,
     };
     match variant {
-        ButtonVariant::Primary | ButtonVariant::Danger => element
-            .transition_opacity()
-            .duration(tokens::motion_fast())
-            .ease_out()
-            .hover(|style| style.opacity(0.9)),
-        ButtonVariant::Secondary => element
-            .transition_colors()
-            .duration(tokens::motion_fast())
-            .ease_out()
-            .hover(|style| style.bg(move || theme().accent)),
+        ButtonVariant::Primary | ButtonVariant::Danger => element.hover(|style| style.opacity(0.9)),
+        ButtonVariant::Secondary => element.hover(|style| style.bg(move || theme().accent)),
         ButtonVariant::Outline => element
             .border_1()
             .border_color(move || theme().border)
-            .transition_colors()
-            .duration(tokens::motion_fast())
-            .ease_out()
             .hover(|style| style.bg(move || theme().accent)),
-        ButtonVariant::Ghost => element
-            .transition_colors()
-            .duration(tokens::motion_fast())
-            .ease_out()
-            .hover(|style| style.bg(move || theme().accent)),
+        ButtonVariant::Ghost => element.hover(|style| style.bg(move || theme().accent)),
     }
     .active(|style| style.opacity(0.75))
 }

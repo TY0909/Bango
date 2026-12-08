@@ -239,13 +239,14 @@ fn keeps_the_automatic_download_settings() {
         .expect("the card menu opens");
     app.press("自动下载设置")
         .expect("the settings dialog opens");
-    app.wait_for("包含关键词").expect("the dialog has rules");
+    app.wait_for("订阅设置").expect("the dialog opens");
+    app.press("role:tab[自定义]")
+        .expect("custom mode tab can be selected");
+    app.wait_for("包含规则").expect("the dialog has rules");
     app.type_text("label:包含关键词", "1080p")
         .expect("the include rule takes text");
     app.type_text("label:排除关键词", "720p")
         .expect("the exclude rule takes text");
-    app.press("role:switch[自动下载]")
-        .expect("automatic downloading can be switched on");
     app.press("保存").expect("the dialog saves");
     app.wait_for_gone("包含关键词", std::time::Duration::from_secs(2))
         .expect("the dialog closes");
@@ -256,6 +257,10 @@ fn keeps_the_automatic_download_settings() {
         .cloned()
         .expect("the document is kept");
     assert!(kept.contains("\"auto_download\":true"), "kept: {kept}");
+    assert!(
+        kept.contains("\"auto_download_mode\":\"custom\""),
+        "kept: {kept}"
+    );
     assert!(
         kept.contains("\"auto_download_include\":\"1080p\""),
         "kept: {kept}"
@@ -273,15 +278,69 @@ fn keeps_the_automatic_download_settings() {
         .expect("the settings dialog opens again");
     app.wait_for("订阅设置")
         .expect("the general settings dialog");
-    assert_eq!(
+    assert!(
         app.screen()
-            .accessibility_state("role:switch[自动下载]")
-            .expect("the switch is there")
-            .checked,
-        Some(nsh_core::Checked::True),
-        "the switch shows the saved value"
+            .selected("role:tab[自定义]")
+            .expect("the custom tab is there"),
+        "the custom mode tab stays selected"
     );
     app.press("取消").expect("the dialog closes");
+}
+
+#[test]
+fn global_prefs_preview_and_override_priority() {
+    let base = bango_core::api::BASE_URL;
+    let multi_lang_episodes = r#"{ "items": [
+      { "title": "[樱都] 葬送的芙莉莲 - 28 [1080p][简日]", "magnetUrl": "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567", "size": "1.2GB" },
+      { "title": "[樱都] 葬送的芙莉莲 - 28 [1080p][繁日]", "magnetUrl": "magnet:?xt=urn:btih:fedcba9876543210fedcba9876543210fedcba98", "size": "1.2GB" }
+    ] }"#;
+    let network = Arc::new(StubNetwork::new([
+        (format!("GET {base}/api/v1/bangumi"), json(HOME)),
+        (format!("GET {base}/api/v1/bangumi/4111"), json(DETAIL)),
+        (
+            format!(
+                "GET {base}/api/v1/bangumi/4111/episodes?page=1&pageSize=100&subtitleGroupId=615"
+            ),
+            json(multi_lang_episodes),
+        ),
+    ]));
+    let storage = MemoryStorage::new([(
+        "settings".to_owned(),
+        r#"{"version":1,"auto_download":{"enabled":true,"language":"simplified","resolution":"any","format":"any"}}"#.to_owned(),
+    )]);
+    let mut app = start(storage.clone(), network);
+    open_detail(&mut app);
+    app.press("订阅").expect("subscribed");
+    app.wait_for("已订阅").expect("button flips");
+    app.press("回到主页").expect("home");
+    app.press("我的订阅").expect("subscriptions open");
+    app.wait_for("自动").expect("inherits global auto badge");
+
+    app.press("label:葬送的芙莉莲 更多操作")
+        .expect("card menu opens");
+    app.press("自动下载设置").expect("dialog opens");
+    app.wait_for("当前全局偏好：简体")
+        .expect("global summary renders");
+    app.wait_for("命中 1 / 共 2 集")
+        .expect("global simplified preference picks simplified release only");
+
+    // Switching to Disabled overrides global auto-download.
+    app.press("role:tab[关闭]").expect("selects disabled tab");
+    app.wait_for("此订阅仅检查新剧集提醒，不自动下载。")
+        .expect("disabled explanation renders");
+    app.press("保存").expect("saves disabled override");
+    app.wait_for_gone("订阅设置", std::time::Duration::from_secs(2))
+        .expect("dialog closes");
+
+    let kept = storage
+        .entries()
+        .get("subscriptions")
+        .cloned()
+        .expect("subscriptions kept");
+    assert!(
+        kept.contains("\"auto_download_mode\":\"disabled\""),
+        "kept: {kept}"
+    );
 }
 
 #[test]
@@ -328,4 +387,59 @@ fn keeps_a_document_it_cannot_read() {
         Some("{broken"),
         "the unreadable document is kept aside, not overwritten: {entries:?}"
     );
+}
+
+#[test]
+fn checks_new_episodes_from_subscriptions_header() {
+    let base = bango_core::api::BASE_URL;
+    let new_episode = r#"{ "items": [
+      {
+        "title": "[樱都] 葬送的芙莉莲 - 29 [1080p][简体]",
+        "magnetUrl": "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567",
+        "size": "1.2GB",
+        "publishedAt": "2026-04-08T12:00:00Z"
+      }
+    ] }"#;
+    let network = Arc::new(StubNetwork::new([
+        (format!("GET {base}/api/v1/bangumi"), json(HOME)),
+        (
+            format!(
+                "GET {base}/api/v1/bangumi/4111/episodes?page=1&pageSize=100&subtitleGroupId=615"
+            ),
+            json(new_episode),
+        ),
+    ]));
+    let storage = MemoryStorage::new([(
+        "subscriptions".to_owned(),
+        r#"{
+          "version": 1,
+          "subscriptions": [
+            {
+              "bangumi_id": 4111,
+              "bangumi_title": "葬送的芙莉莲",
+              "group_id": 615,
+              "group_name": "樱都字幕组",
+              "auto_download_mode": "disabled",
+              "auto_since": "2026-04-01T12:00:00Z"
+            }
+          ]
+        }"#
+        .to_owned(),
+    )]);
+    let mut app = start(storage, network);
+    app.wait_for("我的订阅").expect("home renders");
+    app.press("我的订阅").expect("subscriptions open");
+    app.wait_for("葬送的芙莉莲")
+        .expect("seeded subscription renders");
+
+    app.press("label:检查新剧集")
+        .expect("header refresh button is pressable");
+    app.wait_for("1 新").expect("new episode badge appears");
+    app.wait_for("发现 1 集新剧集")
+        .expect("completion toast announces new episodes");
+
+    app.press("label:检查新剧集")
+        .expect("header refresh button can be pressed again");
+    app.wait_for("已是最新，暂无新剧集")
+        .expect("second check reports up to date");
 }

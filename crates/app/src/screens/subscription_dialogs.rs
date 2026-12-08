@@ -1,6 +1,8 @@
 //! The dialogs of a subscription: ending it, and its automatic downloads.
 
-use bango_core::{Episode, release::parse_release, subscriptions::matches_rules};
+use bango_core::{
+    AutoDownloadMode, Episode, release::parse_release, subscriptions::select_episodes_for_auto,
+};
 use nsh_base::theme;
 use nsh_core::prelude::*;
 
@@ -43,8 +45,8 @@ pub fn unsubscribe_dialog(state: AppState) -> impl IntoElement {
     )
 }
 
-/// The automatic download settings of one subscription, with live rule
-/// filtering preview and optional backfill of existing episodes.
+/// The automatic download settings of one subscription, with a 3-way override
+/// (`跟随全局 / 自定义 / 关闭`), live filtering preview, and optional backfill.
 pub fn auto_download_dialog(state: AppState) -> impl IntoElement {
     when(
         move || state.pending_auto_download().is_some(),
@@ -52,7 +54,7 @@ pub fn auto_download_dialog(state: AppState) -> impl IntoElement {
             let Some(subscription) = state.pending_auto_download() else {
                 return view().into_element();
             };
-            let enabled = signal(subscription.auto_download);
+            let mode = signal(subscription.effective_mode());
             let include = signal(subscription.auto_download_include.clone());
             let exclude = signal(subscription.auto_download_exclude.clone());
             let download_existing = signal(false);
@@ -69,6 +71,10 @@ pub fn auto_download_dialog(state: AppState) -> impl IntoElement {
             let folder = state.subscription_folder(&subscription);
             let local_episodes = std::rc::Rc::new(data::library::local_episode_labels(&folder));
             let saved = subscription;
+            let mode_tabs = AutoDownloadMode::ALL
+                .iter()
+                .map(|m| ui::tab(m.key(), m.label()))
+                .collect::<Vec<_>>();
             ui::dialog("订阅设置")
                 .description(subtitle)
                 .content(
@@ -82,54 +88,97 @@ pub fn auto_download_dialog(state: AppState) -> impl IntoElement {
                                 .justify_between()
                                 .gap_3()
                                 .child(
-                                    view()
-                                        .flex_col()
-                                        .gap_0p5()
-                                        .child(
-                                            text("自动下载")
-                                                .text_sm()
-                                                .text_color(move || theme().foreground),
-                                        )
-                                        .child(
-                                            text("每 15 分钟自动检查更新并投递匹配的剧集")
-                                                .text_xs()
-                                                .text_color(move || theme().muted_foreground),
-                                        ),
+                                    text("自动下载")
+                                        .text_sm()
+                                        .text_color(move || theme().foreground),
                                 )
-                                .child(ui::switch(
-                                    move || enabled.get(),
-                                    "自动下载",
-                                    move |next| enabled.set(next),
+                                .child(ui::tabs(
+                                    mode_tabs,
+                                    move || SharedString::from(mode.get().key()),
+                                    move |key| {
+                                        if let Some(next) = AutoDownloadMode::from_key(key) {
+                                            mode.set(next);
+                                        }
+                                    },
                                 )),
                         )
-                        .child(ui::separator())
-                        .child(
-                            view()
-                                .flex_col()
-                                .gap_3()
-                                .child(
-                                    ui::field("包含规则").control(
-                                        ui::input(move || include.get(), "包含关键词")
-                                            .clearable(true)
-                                            .on_change(move |text| include.set(text.to_owned())),
-                                    ),
-                                )
-                                .child(
-                                    ui::field("排除规则").control(
-                                        ui::input(move || exclude.get(), "排除关键词")
-                                            .clearable(true)
-                                            .on_change(move |text| exclude.set(text.to_owned())),
-                                    ),
-                                )
-                                .child(
-                                    text("多个关键词用空格或逗号分隔，需同时命中全部包含词且不命中排除词。")
-                                        .text_xs()
-                                        .text_color(move || theme().muted_foreground),
-                                ),
-                        )
-                        .child(rule_preview(state, episodes, include, exclude, local_episodes))
                         .child(when(
-                            move || enabled.get(),
+                            move || mode.get() == AutoDownloadMode::Inherit,
+                            move || {
+                                text(move || {
+                                    let prefs = state.auto_download_prefs();
+                                    if prefs.enabled {
+                                        format!("当前全局偏好：{}", prefs.summary())
+                                    } else {
+                                        format!(
+                                            "全局自动下载未开启（偏好：{}），可在设置中开启",
+                                            prefs.summary()
+                                        )
+                                    }
+                                })
+                                .text_xs()
+                                .text_color(move || theme().muted_foreground)
+                            },
+                        ))
+                        .child(when(
+                            move || mode.get() == AutoDownloadMode::Disabled,
+                            || {
+                                text("此订阅仅检查新剧集提醒，不自动下载。")
+                                    .text_xs()
+                                    .text_color(move || theme().muted_foreground)
+                            },
+                        ))
+                        .child(when(
+                            move || mode.get() == AutoDownloadMode::Custom,
+                            move || {
+                                view()
+                                    .flex_col()
+                                    .gap_3()
+                                    .child(ui::separator())
+                                    .child(
+                                        ui::field("包含规则").control(
+                                            ui::input(move || include.get(), "包含关键词")
+                                                .clearable(true)
+                                                .on_change(move |text| {
+                                                    include.set(text.to_owned())
+                                                }),
+                                        ),
+                                    )
+                                    .child(
+                                        ui::field("排除规则").control(
+                                            ui::input(move || exclude.get(), "排除关键词")
+                                                .clearable(true)
+                                                .on_change(move |text| {
+                                                    exclude.set(text.to_owned())
+                                                }),
+                                        ),
+                                    )
+                                    .child(
+                                        text("自定义规则优先级高于全局偏好。多个关键词用空格或逗号分隔。")
+                                            .text_xs()
+                                            .text_color(move || theme().muted_foreground),
+                                    )
+                            },
+                        ))
+                        .child(when(
+                            move || mode.get() != AutoDownloadMode::Disabled,
+                            move || {
+                                rule_preview(
+                                    state,
+                                    episodes,
+                                    mode,
+                                    include,
+                                    exclude,
+                                    local_episodes.clone(),
+                                )
+                            },
+                        ))
+                        .child(when(
+                            move || {
+                                mode.get() == AutoDownloadMode::Custom
+                                    || (mode.get() == AutoDownloadMode::Inherit
+                                        && state.auto_download_prefs().enabled)
+                            },
                             move || {
                                 ui::checkbox(
                                     move || download_existing.get(),
@@ -150,7 +199,7 @@ pub fn auto_download_dialog(state: AppState) -> impl IntoElement {
                         .on_press(move || {
                             state.save_auto_download(
                                 &saved,
-                                enabled.get(),
+                                mode.get(),
                                 include.get(),
                                 exclude.get(),
                                 download_existing.get(),
@@ -164,11 +213,12 @@ pub fn auto_download_dialog(state: AppState) -> impl IntoElement {
     )
 }
 
-/// Live preview of ALL episodes matching the current include/exclude rules,
-/// showing episode number, tags, full title, and whether already on disk.
+/// Live preview of episodes matching either the global preferences (`Inherit`)
+/// or this subscription's custom rules (`Custom`), deduplicated per episode.
 fn rule_preview(
     state: AppState,
     episodes: Resource<Vec<Episode>, bango_core::ApiError>,
+    mode: Signal<AutoDownloadMode>,
     include: Signal<String>,
     exclude: Signal<String>,
     local_episodes: std::rc::Rc<std::collections::HashSet<String>>,
@@ -193,12 +243,11 @@ fn rule_preview(
                 .into_element();
         };
         let total = all.len();
+        let current_mode = mode.get();
         let inc = include.get();
         let exc = exclude.get();
-        let matched: Vec<&Episode> = all
-            .iter()
-            .filter(|episode| matches_rules(&episode.title, &inc, &exc))
-            .collect();
+        let global_prefs = state.auto_download_prefs();
+        let matched = select_episodes_for_auto(&all, current_mode, &inc, &exc, &global_prefs);
         let hit_count = matched.len();
         let count_tone = if hit_count > 0 {
             ui::BadgeTone::Success
@@ -227,7 +276,7 @@ fn rule_preview(
                 .gap_2()
                 .child(header)
                 .child(
-                    text("当前规则没有匹配到任何剧集，请放宽或调整关键词。")
+                    text("当前规则没有匹配到任何剧集，请放宽或调整条件。")
                         .text_xs()
                         .text_color(move || theme().muted_foreground),
                 )

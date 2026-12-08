@@ -18,10 +18,17 @@ pub fn page(state: AppState) -> impl IntoElement {
     view()
         .size_full()
         .flex_col()
-        .child(super::secondary_header(
+        .child(super::secondary_header_with_trailing(
             state,
             move || state.close_subscriptions(),
             None,
+            ui::icon_button(ui::IconName::Refresh, "检查新剧集")
+                .tooltip("检查新剧集")
+                .disabled_when(move || {
+                    state.subscriptions().is_empty() || state.is_checking_subscriptions()
+                })
+                .on_press(move || state.check_subscriptions_now())
+                .into_element(),
         ))
         .child(
             scroll().flex_1().w_full().child(
@@ -128,9 +135,6 @@ fn card(state: AppState, subscription: Subscription) -> impl IntoElement {
         .gap_1p5()
         .p_2()
         .rounded(tokens::radius_card())
-        .transition_colors()
-        .duration(tokens::motion_fast())
-        .ease_out()
         .hover(|style| style.bg(move || theme().accent))
         .child(body)
         .child(
@@ -147,10 +151,11 @@ fn card(state: AppState, subscription: Subscription) -> impl IntoElement {
                         .text_color(move || theme().muted_foreground),
                 )
                 .child(dynamic(move || {
+                    let prefs = state.auto_download_prefs();
                     let is_auto = state
                         .subscriptions()
                         .get(auto_badge.bangumi_id, auto_badge.group_id)
-                        .is_some_and(|item| item.auto_download);
+                        .is_some_and(|item| item.is_auto_active(&prefs));
                     if !is_auto {
                         return view().into_element();
                     }

@@ -7,7 +7,7 @@
 use std::path::PathBuf;
 
 use bango_core::{
-    AppearanceMode,
+    AppearanceMode, LanguagePref, ResolutionPref,
     settings::{UPLOAD_LIMIT_PRESETS, upload_limit_from_key, upload_limit_key},
 };
 use nsh_base::theme;
@@ -28,11 +28,11 @@ pub fn dialog(state: AppState) -> impl IntoElement {
                 .gap_4()
                 .child(appearance(state))
                 .child(ui::separator())
+                .child(auto_download(state))
+                .child(ui::separator())
                 .child(downloads(state))
                 .child(ui::separator())
                 .child(upload_limit(state))
-                .child(ui::separator())
-                .child(updates(state))
                 .child(ui::separator())
                 .child(data(state))
                 .child(ui::separator())
@@ -82,6 +82,85 @@ fn appearance(state: AppState) -> impl IntoElement {
     ))
 }
 
+/// Global automatic download preferences shared by inheriting subscriptions.
+fn auto_download(state: AppState) -> impl IntoElement {
+    let language_tabs = LanguagePref::ALL
+        .iter()
+        .map(|pref| ui::tab(pref.key(), pref.label()))
+        .collect::<Vec<_>>();
+    let resolution_tabs = ResolutionPref::ALL
+        .iter()
+        .map(|pref| ui::tab(pref.key(), pref.label()))
+        .collect::<Vec<_>>();
+
+    view()
+        .flex_col()
+        .gap_2p5()
+        .child(row(
+            "自动下载新剧集",
+            ui::switch(
+                move || state.auto_download_prefs().enabled,
+                "自动下载新剧集",
+                move |on| {
+                    let mut prefs = state.auto_download_prefs();
+                    prefs.enabled = on;
+                    state.set_auto_download_prefs(prefs);
+                },
+            ),
+        ))
+        .child(when(
+            move || !state.auto_download_prefs().enabled,
+            || {
+                text("开启后将按全局偏好自动下载「跟随全局」订阅的新剧集。")
+                    .text_xs()
+                    .text_color(move || theme().muted_foreground)
+            },
+        ))
+        .child(when(
+            move || state.auto_download_prefs().enabled,
+            move || {
+                view()
+                    .flex_col()
+                    .gap_2p5()
+                    .child(row(
+                        "字幕语言",
+                        ui::tabs(
+                            language_tabs.clone(),
+                            move || SharedString::from(state.auto_download_prefs().language.key()),
+                            move |key| {
+                                if let Some(lang) = LanguagePref::from_key(key) {
+                                    let mut prefs = state.auto_download_prefs();
+                                    prefs.language = lang;
+                                    state.set_auto_download_prefs(prefs);
+                                }
+                            },
+                        ),
+                    ))
+                    .child(row(
+                        "画质偏好",
+                        ui::tabs(
+                            resolution_tabs.clone(),
+                            move || {
+                                SharedString::from(state.auto_download_prefs().resolution.key())
+                            },
+                            move |key| {
+                                if let Some(res) = ResolutionPref::from_key(key) {
+                                    let mut prefs = state.auto_download_prefs();
+                                    prefs.resolution = res;
+                                    state.set_auto_download_prefs(prefs);
+                                }
+                            },
+                        ),
+                    ))
+                    .child(
+                        text(move || state.auto_download_prefs().explanation())
+                            .text_xs()
+                            .text_color(move || theme().muted_foreground),
+                    )
+            },
+        ))
+}
+
 /// Where new downloads are saved.
 fn downloads(state: AppState) -> impl IntoElement {
     view()
@@ -124,20 +203,6 @@ fn upload_limit(state: AppState) -> impl IntoElement {
                 .text_xs()
                 .text_color(move || theme().muted_foreground),
         )
-}
-
-/// Checks every subscription for new episodes now.
-fn updates(state: AppState) -> impl IntoElement {
-    row(
-        "新剧集",
-        ui::button("立即检查")
-            .variant(ui::ButtonVariant::Outline)
-            .size(ui::ButtonSize::Sm)
-            .on_press(move || {
-                state.toasts().show("正在检查新剧集…");
-                state.check_subscriptions();
-            }),
-    )
 }
 
 /// Where the app keeps its settings, subscriptions and download session.

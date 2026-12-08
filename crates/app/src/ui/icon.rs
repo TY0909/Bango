@@ -55,6 +55,7 @@ icons! {
     Play => Play,
     Trash => Trash,
     More => Ellipsis,
+    Refresh => RefreshCw,
 }
 
 /// How large an icon is drawn.

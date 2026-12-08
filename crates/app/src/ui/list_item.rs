@@ -103,9 +103,6 @@ impl IntoElement for ListItem {
                 }
             })
             .hover(|style| style.bg(move || theme().accent))
-            .transition_colors()
-            .duration(tokens::motion_fast())
-            .ease_out()
             .focus_visible(tokens::focus_ring);
         if let Some(leading) = self.leading {
             row = row.child(leading);

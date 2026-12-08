@@ -7,8 +7,7 @@ use nsh_core::prelude::*;
 use super::AppState;
 use crate::ui;
 
-/// The downloads-center button with an overlaid active-task count badge so
-/// appearing or changing counts never shift adjacent top-bar controls.
+/// The downloads-center button with an unobtrusive status dot while tasks are active.
 pub fn downloads_trigger(state: AppState) -> impl IntoElement {
     view()
         .relative()
@@ -18,23 +17,20 @@ pub fn downloads_trigger(state: AppState) -> impl IntoElement {
                 .on_press(move || state.set_sheet_open(true)),
         )
         .child(dynamic(move || {
-            let count = state.downloads().active_count();
-            if count == 0 {
+            if state.downloads().active_count() == 0 {
                 return view().into_element();
             }
             view()
                 .absolute()
-                .top_0()
-                .right_0()
+                .top_1()
+                .right_1()
+                .w_2()
+                .h_2()
                 .pointer_events(PointerEvents::None)
                 .rounded_full()
-                .px_1()
+                .border_1()
+                .border_color(move || theme().background)
                 .bg(move || theme().primary)
-                .child(
-                    text(count.to_string())
-                        .text_xs()
-                        .text_color(move || theme().primary_foreground),
-                )
                 .into_element()
         }))
 }

@@ -18,5 +18,7 @@ pub use download::{TaskState, TaskView};
 pub use model::{Bangumi, BangumiId, BangumiKind, Episode, SubgroupId, SubtitleGroup, Weekday};
 pub use search::{SearchBangumi, bangumi_of, merge_episodes};
 pub use season::{Season, SeasonName};
-pub use settings::{AppearanceMode, Settings};
-pub use subscriptions::{Subscription, Subscriptions};
+pub use settings::{
+    AppearanceMode, AutoDownloadPrefs, FormatPref, LanguagePref, ResolutionPref, Settings,
+};
+pub use subscriptions::{AutoDownloadMode, Subscription, Subscriptions};
