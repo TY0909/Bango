@@ -78,26 +78,37 @@ pub struct CompletedRecord {
     pub video_files: Vec<PathBuf>,
 }
 
-impl CompletedRecord {
-    /// Returns the first existing video file on disk, or `output_dir` when
-    /// this torrent had no recorded video files and the directory still exists.
-    pub fn existing_target(&self) -> Option<PathBuf> {
-        if !self.video_files.is_empty() {
-            self.video_files.iter().find(|path| path.is_file()).cloned()
-        } else if self.output_dir.exists() {
-            Some(self.output_dir.clone())
-        } else {
-            None
-        }
+/// Formats an ISO-8601 timestamp (`2026-11-21T18:08:27.109`) as `MM-DD`,
+/// falling back to the trimmed input if it does not start with `YYYY-MM-DD`.
+pub fn short_date(timestamp: &str) -> String {
+    let trimmed = timestamp.trim();
+    let bytes = trimmed.as_bytes();
+    if bytes.len() >= 10
+        && bytes[..4].iter().all(u8::is_ascii_digit)
+        && bytes[4] == b'-'
+        && bytes[5..7].iter().all(u8::is_ascii_digit)
+        && bytes[7] == b'-'
+        && bytes[8..10].iter().all(u8::is_ascii_digit)
+    {
+        trimmed[5..10].to_owned()
+    } else {
+        trimmed.to_owned()
     }
+}
 
-    /// Number of recorded video files that still exist on disk.
-    pub fn existing_video_count(&self) -> usize {
-        self.video_files
-            .iter()
-            .filter(|path| path.is_file())
-            .count()
-    }
+/// Formats an ISO-8601 update timestamp as `更新 MM-DD`.
+pub fn updated_label(timestamp: &str) -> String {
+    format!("更新 {}", short_date(timestamp))
+}
+
+/// Computes the download folder name (`<bangumi> - <group>`) using
+/// filesystem-safe folder components.
+pub fn subscription_folder_name(bangumi_title: &str, group_name: &str) -> String {
+    format!(
+        "{} - {}",
+        safe_folder_name(bangumi_title),
+        safe_folder_name(group_name)
+    )
 }
 
 /// Versioned list of completed downloads persisted in NSH `Storage`.
@@ -374,5 +385,93 @@ pub fn natural_name_cmp(left: &str, right: &str) -> Ordering {
 impl fmt::Display for TaskState {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.label())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extracts_hex_magnet_info_hash_only() {
+        let upper = "magnet:?dn=Test&xt=urn:btih:0123456789ABCDEF0123456789ABCDEF01234567";
+        assert_eq!(
+            magnet_info_hash(upper).as_deref(),
+            Some("0123456789abcdef0123456789abcdef01234567")
+        );
+        // Base32 32-char hash is not treated as 40-char hex.
+        assert_eq!(
+            magnet_info_hash("magnet:?xt=urn:btih:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"),
+            None
+        );
+        assert_eq!(magnet_info_hash("https://example.com/a.torrent"), None);
+    }
+
+    #[test]
+    fn extracts_display_name_and_formats_metrics() {
+        assert_eq!(
+            magnet_display_name("magnet:?xt=urn:btih:abc&dn=My+Anime+01").as_deref(),
+            Some("My Anime 01")
+        );
+        assert_eq!(format_percent(0.999), "99%");
+        assert_eq!(format_percent(1.0), "100%");
+        assert_eq!(format_size(512), "512 B");
+        assert_eq!(format_size(2048), "2 KB");
+        assert_eq!(format_size(3 * 1024 * 1024 / 2), "1.5 MB");
+        assert_eq!(format_rate(1536 * 1024), "1.5 MB/s");
+        assert_eq!(format_eta(0, 100), None);
+        assert_eq!(format_eta(100, 0), None);
+        assert_eq!(format_eta(45, 1).as_deref(), Some("剩 45 秒"));
+        assert_eq!(format_eta(125, 1).as_deref(), Some("剩 2 分 05 秒"));
+        assert_eq!(format_eta(3665, 1).as_deref(), Some("剩 1 小时 01 分"));
+    }
+
+    #[test]
+    fn sanitizes_paths_and_sorts_naturally() {
+        assert_eq!(safe_folder_name("a/b:c*d?e\"f<g>h|i..."), "abcdefghi");
+        assert_eq!(safe_folder_name("///..."), "download");
+        assert_eq!(safe_folder_name(&"x".repeat(100)).chars().count(), 80);
+        assert_eq!(
+            subscription_folder_name("葬送的芙莉莲", "樱都/字幕组"),
+            "葬送的芙莉莲 - 樱都字幕组"
+        );
+        assert!(is_video_file(Path::new("ep01.MKV")));
+        assert!(!is_video_file(Path::new("poster.jpg")));
+
+        let root = Path::new("/tmp/dl");
+        assert_eq!(
+            safe_task_file_path(root, Path::new("sub/ep01.mkv")),
+            Some(PathBuf::from("/tmp/dl/sub/ep01.mkv"))
+        );
+        assert_eq!(safe_task_file_path(root, Path::new("../etc/passwd")), None);
+        assert_eq!(safe_task_file_path(root, Path::new("/etc/passwd")), None);
+
+        assert_eq!(natural_name_cmp("Ep2.mkv", "Ep10.mkv"), Ordering::Less);
+        assert_eq!(natural_name_cmp("ep02", "EP2"), Ordering::Equal);
+    }
+
+    #[test]
+    fn roundtrips_history_and_task_meta_and_formats_dates() {
+        let records = vec![CompletedRecord {
+            hash: "0123".to_owned(),
+            title: "Test".to_owned(),
+            output_dir: PathBuf::from("/tmp/out"),
+            video_files: vec![PathBuf::from("/tmp/out/01.mkv")],
+        }];
+        let json = encode_history(&records).expect("encodes history");
+        assert_eq!(decode_history(&json).expect("decodes history"), records);
+        assert!(decode_history(r#"{"version":99,"entries":[]}"#).is_err());
+
+        let meta = TaskMeta::new("Ep 01", PathBuf::from("/tmp/ep"));
+        let bytes = encode_task_meta(&meta).expect("encodes meta");
+        assert_eq!(decode_task_meta(&bytes), Some(meta));
+
+        assert_eq!(
+            https_torrent_url("http://mikanani.me/Download/1.torrent"),
+            "https://mikanani.me/Download/1.torrent"
+        );
+        assert_eq!(short_date("2026-11-21T18:08:27.109"), "11-21");
+        assert_eq!(updated_label("2026-11-21T18:08:27.109"), "更新 11-21");
+        assert_eq!(short_date("更新至第 28 话"), "更新至第 28 话");
     }
 }

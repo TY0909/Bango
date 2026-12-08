@@ -1,16 +1,19 @@
 //! Search: progressive full-API search across all result pages, with instant
 //! local pagination and live bangumi discovery.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
-use bango_core::{ApiError, Bangumi, BangumiId, Episode, bangumi_of, merge_episodes};
+use bango_core::{
+    ApiError, Bangumi, BangumiId, BangumiKind, Episode, SearchBangumi, bangumi_of, merge_episodes,
+};
 use nsh_base::theme;
+use nsh_core::element::FontWeight;
 use nsh_core::geometry::{point, px};
 use nsh_core::prelude::*;
 
 use crate::{
     components::{
-        bangumi_card::bangumi_card,
+        bangumi_card::{bangumi_card, poster_grid},
         episode_row::{episode_key, episode_row},
         error_card::error_card,
         search_box::search_box,
@@ -37,10 +40,12 @@ const DETAIL_CONCURRENCY: usize = 4;
 #[derive(Clone, Copy)]
 struct SearchSignals {
     episodes: Signal<Vec<Episode>>,
-    bangumi: Signal<Vec<Bangumi>>,
-    discovered_bangumi: Signal<usize>,
+    discovered: Signal<Vec<SearchBangumi>>,
+    details: Signal<HashMap<BangumiId, Bangumi>>,
+    failed_details: Signal<HashSet<BangumiId>>,
     loading_first: Signal<bool>,
     loading_more: Signal<bool>,
+    partial_error: Signal<bool>,
     error: Signal<Option<ApiError>>,
     generation: Signal<u64>,
 }
@@ -49,10 +54,12 @@ impl SearchSignals {
     fn new() -> Self {
         Self {
             episodes: signal(Vec::new()),
-            bangumi: signal(Vec::new()),
-            discovered_bangumi: signal(0),
+            discovered: signal(Vec::new()),
+            details: signal(HashMap::new()),
+            failed_details: signal(HashSet::new()),
             loading_first: signal(false),
             loading_more: signal(false),
+            partial_error: signal(false),
             error: signal(None),
             generation: signal(0),
         }
@@ -62,9 +69,11 @@ impl SearchSignals {
         let run_id = self.generation.get_untracked().wrapping_add(1);
         self.generation.set(run_id);
         self.episodes.set(Vec::new());
-        self.bangumi.set(Vec::new());
-        self.discovered_bangumi.set(0);
+        self.discovered.set(Vec::new());
+        self.details.set(HashMap::new());
+        self.failed_details.set(HashSet::new());
         self.error.set(None);
+        self.partial_error.set(false);
         self.loading_first.set(true);
         self.loading_more.set(false);
         run_id
@@ -88,40 +97,16 @@ pub fn page(state: AppState) -> impl IntoElement {
     );
 
     let scroller = element_ref();
+    let header_center = view().w_80().flex_shrink(0.0).child(search_box(state));
     view()
         .size_full()
         .flex_col()
-        .child(
-            view()
-                .w_full()
-                .flex_col()
-                .child(
-                    view()
-                        .w_full()
-                        .min_h(px(tokens::topbar_min()))
-                        .px_4()
-                        .py_2()
-                        .flex_row()
-                        .items_center()
-                        .gap_3()
-                        .child(
-                            view().flex_1().flex_row().items_center().child(
-                                ui::icon_button(ui::IconName::ChevronLeft, "返回")
-                                    .on_press(move || state.close_search()),
-                            ),
-                        )
-                        .child(view().w_80().flex_shrink(0.0).child(search_box(state)))
-                        .child(
-                            view()
-                                .flex_1()
-                                .flex_row()
-                                .items_center()
-                                .justify_end()
-                                .child(crate::shell::downloads_trigger(state)),
-                        ),
-                )
-                .child(ui::separator()),
-        )
+        .child(super::secondary_header_with_center(
+            state,
+            move || state.close_search(),
+            None,
+            Some(header_center.into_element()),
+        ))
         .child(
             scroll().flex_1().w_full().element_ref(&scroller).child(
                 view().w_full().items_center().p_6().child(
@@ -131,9 +116,7 @@ pub fn page(state: AppState) -> impl IntoElement {
                         .gap_6()
                         .flex_col()
                         .child(when(
-                            move || {
-                                sigs.discovered_bangumi.get() > 0 || !sigs.bangumi.get().is_empty()
-                            },
+                            move || !sigs.discovered.with(Vec::is_empty),
                             move || bangumi_grid(state, sigs),
                         ))
                         .child(content(state, sigs, task))
@@ -201,6 +184,7 @@ async fn run_progressive_search(query: SharedString, sigs: SearchSignals) -> Res
                     merge_episodes(&mut all_episodes, items);
                 }
                 Err(_) => {
+                    sigs.partial_error.set(true);
                     reached_end = true;
                 }
             }
@@ -222,34 +206,35 @@ async fn run_progressive_search(query: SharedString, sigs: SearchSignals) -> Res
     Ok(())
 }
 
-/// Sends any newly discovered bangumi ids to the background detail worker.
+/// Sends any newly discovered bangumi ids to the background detail worker and
+/// records the discovered stubs in order so cards occupy fixed slots upfront.
 fn enqueue_new_bangumi(
     episodes: &[Episode],
     seen: &mut HashSet<BangumiId>,
     tx: &tokio::sync::mpsc::UnboundedSender<BangumiId>,
     sigs: SearchSignals,
 ) {
-    let mut added = false;
-    for item in bangumi_of(episodes) {
+    let discovered = bangumi_of(episodes);
+    let mut newly_added = Vec::new();
+    for item in &discovered {
         if seen.insert(item.id) {
             let _ = tx.send(item.id);
-            added = true;
+            newly_added.push(item.clone());
         }
     }
-    if added {
-        sigs.discovered_bangumi.set(seen.len());
+    if !newly_added.is_empty() {
+        sigs.discovered.set(discovered);
     }
 }
 
-/// Fetches full bangumi details in small concurrent batches and appends them
-/// to `sigs.bangumi` as they arrive.
+/// Fetches full bangumi details in small concurrent batches and records both
+/// successes and failures so failed items fall back cleanly to title stubs.
 fn spawn_detail_worker(
     mut rx: tokio::sync::mpsc::UnboundedReceiver<BangumiId>,
     sigs: SearchSignals,
     run_id: u64,
 ) {
     spawn(async move {
-        let mut loaded = Vec::new();
         while let Some(first) = rx.recv().await {
             if !sigs.is_current(run_id) {
                 break;
@@ -265,28 +250,59 @@ fn spawn_detail_worker(
             for id in batch {
                 let (tx, one_rx) = tokio::sync::oneshot::channel();
                 spawn(async move {
-                    let _ = tx.send(data::catalog::detail(id).await.ok());
+                    let _ = tx.send((id, data::catalog::detail(id).await));
                 });
                 receivers.push(one_rx);
             }
-            let mut changed = false;
+            let mut loaded = Vec::new();
+            let mut failed = Vec::new();
             for one_rx in receivers {
-                if let Ok(Some(item)) = one_rx.await {
-                    loaded.push(item);
-                    changed = true;
+                if let Ok((id, res)) = one_rx.await {
+                    match res {
+                        Ok(item) => loaded.push((id, item)),
+                        Err(_) => failed.push(id),
+                    }
                 }
             }
             if !sigs.is_current(run_id) {
                 break;
             }
-            if changed {
-                sigs.bangumi.set(loaded.clone());
+            if !loaded.is_empty() {
+                sigs.details.update(|map| {
+                    for (id, item) in loaded {
+                        map.insert(id, item);
+                    }
+                });
+            }
+            if !failed.is_empty() {
+                sigs.failed_details.update(|set| {
+                    for id in failed {
+                        set.insert(id);
+                    }
+                });
             }
         }
     });
 }
 
-/// The matching bangumi, as the home page's poster cards.
+/// Builds a minimal fallback card model from discovered search stub data so
+/// cards reserve space immediately and never vanish if detail loading fails.
+fn stub_bangumi(stub: &SearchBangumi) -> Bangumi {
+    Bangumi {
+        id: stub.id,
+        title: stub.title.clone(),
+        kind: BangumiKind::Tv,
+        cover_url: None,
+        broadcast_day: None,
+        start_date: None,
+        updated_at: None,
+        description: None,
+        seasons: Vec::new(),
+        groups: Vec::new(),
+    }
+}
+
+/// The matching bangumi, rendered in discovery order without layout shifts.
 fn bangumi_grid(state: AppState, sigs: SearchSignals) -> impl IntoElement {
     view()
         .w_full()
@@ -300,7 +316,7 @@ fn bangumi_grid(state: AppState, sigs: SearchSignals) -> impl IntoElement {
                 .justify_between()
                 .child(
                     text(move || {
-                        let count = sigs.discovered_bangumi.get().max(sigs.bangumi.get().len());
+                        let count = sigs.discovered.with(Vec::len);
                         format!("相关番剧（{count}）")
                     })
                     .text_sm()
@@ -309,9 +325,10 @@ fn bangumi_grid(state: AppState, sigs: SearchSignals) -> impl IntoElement {
                 )
                 .child(
                     text(move || {
-                        let loaded = sigs.bangumi.get().len();
-                        let discovered = sigs.discovered_bangumi.get();
-                        if sigs.loading_more.get() || loaded < discovered {
+                        let total = sigs.discovered.with(Vec::len);
+                        let resolved = sigs.details.with(HashMap::len)
+                            + sigs.failed_details.with(HashSet::len);
+                        if sigs.loading_more.get() || resolved < total {
                             "正在补全相关番剧…".to_owned()
                         } else {
                             String::new()
@@ -321,30 +338,19 @@ fn bangumi_grid(state: AppState, sigs: SearchSignals) -> impl IntoElement {
                     .text_color(move || theme().muted_foreground),
                 ),
         )
-        .child(when(
-            move || sigs.bangumi.get().is_empty() && sigs.discovered_bangumi.get() > 0,
-            move || skeleton_grid(sigs.discovered_bangumi.get().min(8)),
-        ))
-        .child(when(
-            move || !sigs.bangumi.get().is_empty(),
-            move || {
-                view()
-                    .w_full()
-                    .flex_row()
-                    .flex_wrap()
-                    .gap_x_5()
-                    .gap_y_6()
-                    .child(each(
-                        move || sigs.bangumi.get(),
-                        |bangumi: &Bangumi| bangumi.id,
-                        move |bangumi, _| {
-                            let bangumi = bangumi.get_untracked();
-                            let id = bangumi.id;
-                            bangumi_card(bangumi, move || state.open_detail(id))
-                        },
-                    ))
+        .child(poster_grid().child(each(
+            move || sigs.discovered.get(),
+            |stub: &SearchBangumi| stub.id,
+            move |stub, _| {
+                let stub = stub.get_untracked();
+                let id = stub.id;
+                let detail = computed(move || sigs.details.with(|map| map.get(&id).cloned()));
+                dynamic(move || {
+                    let bangumi = detail.get().unwrap_or_else(|| stub_bangumi(&stub));
+                    bangumi_card(bangumi, move || state.open_detail(id))
+                })
             },
-        ))
+        )))
 }
 
 /// The release rows in their own framed surface, or what stands in for them.
@@ -398,6 +404,7 @@ fn content(state: AppState, sigs: SearchSignals, task: Resource<(), ApiError>) -
                             .flex_row()
                             .items_center()
                             .justify_between()
+                            .gap_2()
                             .child(
                                 text("相关资源")
                                     .text_sm()
@@ -405,16 +412,43 @@ fn content(state: AppState, sigs: SearchSignals, task: Resource<(), ApiError>) -
                                     .text_color(move || theme().foreground),
                             )
                             .child(
-                                text(move || {
-                                    let total = sigs.episodes.get().len();
-                                    if sigs.loading_more.get() {
-                                        format!("已载入 {total} 条，正在补全更多…")
-                                    } else {
-                                        format!("共 {total} 条")
-                                    }
-                                })
-                                .text_xs()
-                                .text_color(move || theme().muted_foreground),
+                                view()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(
+                                        text(move || {
+                                            let total = sigs.episodes.get().len();
+                                            if sigs.loading_more.get() {
+                                                format!("已载入 {total} 条，正在补全更多…")
+                                            } else if sigs.partial_error.get() {
+                                                format!("共 {total} 条（部分结果加载失败）")
+                                            } else {
+                                                format!("共 {total} 条")
+                                            }
+                                        })
+                                        .text_xs()
+                                        .text_color(
+                                            move || {
+                                                if sigs.partial_error.get() {
+                                                    theme().destructive
+                                                } else {
+                                                    theme().muted_foreground
+                                                }
+                                            },
+                                        ),
+                                    )
+                                    .child(when(
+                                        move || {
+                                            sigs.partial_error.get() && !sigs.loading_more.get()
+                                        },
+                                        move || {
+                                            ui::button("重试")
+                                                .variant(ui::ButtonVariant::Outline)
+                                                .size(ui::ButtonSize::Sm)
+                                                .on_press(move || task.refetch())
+                                        },
+                                    )),
                             ),
                     )
                     .child(
@@ -435,31 +469,6 @@ fn content(state: AppState, sigs: SearchSignals, task: Resource<(), ApiError>) -
                     )
             },
         ))
-}
-
-/// Placeholder cards while the details behind the matching bangumi load.
-fn skeleton_grid(count: usize) -> impl IntoElement {
-    view()
-        .flex_row()
-        .flex_wrap()
-        .gap_x_5()
-        .gap_y_6()
-        .children((0..count).map(|_| {
-            view()
-                .w(px(tokens::card_width()))
-                .flex_col()
-                .gap_2()
-                .p_2()
-                .child(
-                    view()
-                        .w_full()
-                        .h(px(tokens::cover_height()))
-                        .rounded(tokens::radius())
-                        .bg(move || theme().muted),
-                )
-                .child(ui::skeleton())
-                .child(ui::skeleton())
-        }))
 }
 
 /// Instant local pager over all merged search results.

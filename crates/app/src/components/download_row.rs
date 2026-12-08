@@ -17,6 +17,14 @@ use nsh_core::prelude::*;
 
 use crate::{shell::AppState, ui};
 
+/// Discrete action-bar key so transport buttons only rebuild when a task's
+/// state or output folder actually changes, never on 2 Hz progress ticks.
+#[derive(Clone, PartialEq, Eq)]
+struct DownloadActionKey {
+    state: TaskState,
+    output_dir: Option<PathBuf>,
+}
+
 /// A live-updating card for the active download `id` in the downloads sheet.
 pub fn download_row(state: AppState, id: String) -> impl IntoElement {
     let id_header = id.clone();
@@ -36,6 +44,15 @@ pub fn download_row(state: AppState, id: String) -> impl IntoElement {
         .unwrap_or_default();
     let parsed = parse_release(&initial_title);
     let episode_badge = parsed.episode;
+    let action_key = computed(move || {
+        state
+            .downloads()
+            .task_by_id(&id_actions)
+            .map(|task| DownloadActionKey {
+                state: task.state,
+                output_dir: task.output_dir,
+            })
+    });
 
     ui::card()
         .gap(2.5)
@@ -62,80 +79,87 @@ pub fn download_row(state: AppState, id: String) -> impl IntoElement {
                     .flex_1()
                     .text_color(move || theme().foreground),
                 )
-                .child(dynamic(move || {
-                    let Some(task) = state.downloads().task_by_id(&id_actions) else {
-                        return view().into_element();
-                    };
-                    let pause_id = task.id.clone();
-                    let resume_id = task.id.clone();
-                    let cancel_id = task.id.clone();
-                    let forget_id = task.id.clone();
-                    let folder_target: Option<PathBuf> = task.output_dir.clone();
-                    let badge_tone = match task.state {
-                        TaskState::Failed => ui::BadgeTone::Danger,
-                        TaskState::Paused => ui::BadgeTone::Neutral,
-                        _ => ui::BadgeTone::Outline,
-                    };
-                    view()
-                        .flex_row()
-                        .items_center()
-                        .gap_1()
-                        .flex_shrink(0.0)
-                        .when(
-                            matches!(
-                                task.state,
-                                TaskState::Fetching | TaskState::Paused | TaskState::Failed
-                            ),
-                            |row| row.child(ui::badge(task.state.label(), badge_tone)),
-                        )
-                        .when(task.state == TaskState::Downloading, |row| {
-                            row.child(
-                                ui::icon_button(ui::IconName::Pause, "暂停下载")
-                                    .size(ui::ButtonSize::Sm)
-                                    .tooltip("暂停下载")
-                                    .on_press(move || state.downloads().pause(&pause_id)),
+                .child({
+                    let id_for_actions = id.clone();
+                    dynamic(move || {
+                        let Some(key) = action_key.get() else {
+                            return view().into_element();
+                        };
+                        let pause_id = id_for_actions.clone();
+                        let resume_id = id_for_actions.clone();
+                        let cancel_id = id_for_actions.clone();
+                        let forget_id = id_for_actions.clone();
+                        let folder_target = key.output_dir;
+                        let badge_tone = match key.state {
+                            TaskState::Failed => ui::BadgeTone::Danger,
+                            TaskState::Paused => ui::BadgeTone::Neutral,
+                            _ => ui::BadgeTone::Outline,
+                        };
+                        view()
+                            .flex_row()
+                            .items_center()
+                            .gap_1()
+                            .flex_shrink(0.0)
+                            .when(
+                                matches!(
+                                    key.state,
+                                    TaskState::Fetching | TaskState::Paused | TaskState::Failed
+                                ),
+                                |row| row.child(ui::badge(key.state.label(), badge_tone)),
                             )
-                        })
-                        .when(task.state == TaskState::Paused, |row| {
-                            row.child(
-                                ui::icon_button(ui::IconName::Play, "继续下载")
-                                    .size(ui::ButtonSize::Sm)
-                                    .tooltip("继续下载")
-                                    .on_press(move || state.downloads().resume(&resume_id)),
-                            )
-                        })
-                        .when_some(folder_target, |row, folder| {
-                            row.child(
-                                ui::icon_button(ui::IconName::Folder, "打开文件夹")
-                                    .size(ui::ButtonSize::Sm)
-                                    .tooltip("打开文件夹")
-                                    .on_press(move || open_local_path(state, folder.clone())),
-                            )
-                        })
-                        .when(
-                            matches!(
-                                task.state,
-                                TaskState::Fetching | TaskState::Downloading | TaskState::Paused
-                            ),
-                            |row| {
+                            .when(key.state == TaskState::Downloading, |row| {
                                 row.child(
-                                    ui::icon_button(ui::IconName::Close, "取消下载")
+                                    ui::icon_button(ui::IconName::Pause, "暂停下载")
                                         .size(ui::ButtonSize::Sm)
-                                        .tooltip("取消下载")
-                                        .on_press(move || state.downloads().cancel(&cancel_id)),
+                                        .tooltip("暂停下载")
+                                        .on_press(move || state.downloads().pause(&pause_id)),
                                 )
-                            },
-                        )
-                        .when(task.state == TaskState::Failed, |row| {
-                            row.child(
-                                ui::icon_button(ui::IconName::Trash, "移除失败任务")
-                                    .size(ui::ButtonSize::Sm)
-                                    .tooltip("移除")
-                                    .on_press(move || state.downloads().forget(&forget_id)),
+                            })
+                            .when(key.state == TaskState::Paused, |row| {
+                                row.child(
+                                    ui::icon_button(ui::IconName::Play, "继续下载")
+                                        .size(ui::ButtonSize::Sm)
+                                        .tooltip("继续下载")
+                                        .on_press(move || state.downloads().resume(&resume_id)),
+                                )
+                            })
+                            .when_some(folder_target, |row, folder| {
+                                row.child(
+                                    ui::icon_button(ui::IconName::Folder, "打开文件夹")
+                                        .size(ui::ButtonSize::Sm)
+                                        .tooltip("打开文件夹")
+                                        .on_press(move || open_local_path(state, folder.clone())),
+                                )
+                            })
+                            .when(
+                                matches!(
+                                    key.state,
+                                    TaskState::Fetching
+                                        | TaskState::Downloading
+                                        | TaskState::Paused
+                                ),
+                                |row| {
+                                    row.child(
+                                        ui::icon_button(ui::IconName::Close, "取消下载")
+                                            .size(ui::ButtonSize::Sm)
+                                            .tooltip("取消下载")
+                                            .on_press(move || {
+                                                state.downloads().cancel(&cancel_id, state.toasts())
+                                            }),
+                                    )
+                                },
                             )
-                        })
-                        .into_element()
-                })),
+                            .when(key.state == TaskState::Failed, |row| {
+                                row.child(
+                                    ui::icon_button(ui::IconName::Trash, "移除失败任务")
+                                        .size(ui::ButtonSize::Sm)
+                                        .tooltip("移除")
+                                        .on_press(move || state.downloads().forget(&forget_id)),
+                                )
+                            })
+                            .into_element()
+                    })
+                }),
         )
         .child(
             ui::progress_live(

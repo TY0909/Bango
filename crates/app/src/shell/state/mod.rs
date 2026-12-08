@@ -1,16 +1,16 @@
 //! The app-wide state: private signals behind named operations.
 //!
 //! The struct and its navigation live here; settings, subscriptions and the
-//! gallery's demo values each have a file of their own. Child modules may
-//! read the private signals, screens may not.
+//! updater each have a file of their own. Child modules may read the private
+//! signals, screens may not.
 
 use bango_core::{AppearanceMode, BangumiId, Settings, SubgroupId, Subscription, Subscriptions};
+use nsh_core::element::Owner;
 use nsh_core::prelude::*;
 use std::time::Duration;
 
 use crate::ui;
 
-mod demo;
 mod settings;
 mod subscriptions;
 mod updater;
@@ -20,6 +20,56 @@ pub use updater::UpdateStatus;
 use settings::load_settings;
 use subscriptions::load_subscriptions;
 
+/// A secondary route pushed on top of the home listing in LIFO order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Route {
+    /// The subscriptions poster wall.
+    Subscriptions,
+    /// Progressive search results.
+    Search,
+    /// Downloaded episodes for one subscription.
+    SubscriptionDownloads {
+        bangumi: BangumiId,
+        group: SubgroupId,
+    },
+    /// One bangumi's detail page with an optional pre-selected subtitle group.
+    Detail {
+        bangumi: BangumiId,
+        group: Option<SubgroupId>,
+    },
+    /// Development-only design system gallery.
+    #[cfg(debug_assertions)]
+    Gallery,
+}
+
+impl Route {
+    /// Stable key identifying this route in the navigation stack.
+    pub fn key(&self) -> String {
+        match self {
+            Self::Subscriptions => "subscriptions".to_owned(),
+            Self::Search => "search".to_owned(),
+            Self::SubscriptionDownloads { bangumi, group } => {
+                format!("downloads-{}-{}", bangumi.get(), group.get())
+            }
+            Self::Detail { bangumi, .. } => format!("detail-{}", bangumi.get()),
+            #[cfg(debug_assertions)]
+            Self::Gallery => "gallery".to_owned(),
+        }
+    }
+
+    fn matches_kind(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Subscriptions, Self::Subscriptions)
+            | (Self::Search, Self::Search)
+            | (Self::SubscriptionDownloads { .. }, Self::SubscriptionDownloads { .. }) => true,
+            (Self::Detail { bangumi: a, .. }, Self::Detail { bangumi: b, .. }) => a == b,
+            #[cfg(debug_assertions)]
+            (Self::Gallery, Self::Gallery) => true,
+            _ => false,
+        }
+    }
+}
+
 /// The app's state: private signals, read and changed through methods.
 ///
 /// Keeping the signals private is what lets the state stay consistent: a
@@ -27,30 +77,20 @@ use subscriptions::load_subscriptions;
 /// write a value another screen owns.
 #[derive(Clone, Copy)]
 pub struct AppState {
-    presses: Signal<u32>,
-    demo_text: Signal<String>,
-    demo_switch: Signal<bool>,
-    demo_checkbox: Signal<bool>,
-    demo_tab: Signal<SharedString>,
-    demo_menu_choice: Signal<SharedString>,
-    demo_select: Signal<SharedString>,
+    root_owner: Owner,
+    routes: Signal<Vec<Route>>,
     query: Signal<String>,
     search_ref: ElementRef,
     subscriptions: Signal<Subscriptions>,
     settings: Signal<Settings>,
     search: Signal<Option<SharedString>>,
     search_page: Signal<usize>,
-    detail: Signal<Option<BangumiId>>,
-    detail_group: Signal<Option<SubgroupId>>,
-    subscriptions_open: Signal<bool>,
-    gallery_open: Signal<bool>,
     settings_open: Signal<bool>,
     dialog_open: Signal<bool>,
     sheet_open: Signal<bool>,
     sheet_present: Signal<bool>,
     pending_unsubscribe: Signal<Option<Subscription>>,
     pending_auto_download: Signal<Option<Subscription>>,
-    subscription_downloads: Signal<Option<(BangumiId, SubgroupId)>>,
     new_episodes: Signal<std::collections::HashMap<(u32, u32), usize>>,
     auto_checking: Signal<bool>,
     update_status: Signal<UpdateStatus>,
@@ -64,30 +104,20 @@ pub struct AppState {
 impl Default for AppState {
     fn default() -> Self {
         Self {
-            presses: signal(0_u32),
-            demo_text: signal(String::new()),
-            demo_switch: signal(false),
-            demo_checkbox: signal(true),
-            demo_tab: signal(SharedString::from("all")),
-            demo_menu_choice: signal(SharedString::default()),
-            demo_select: signal(SharedString::from("tv")),
+            root_owner: Owner::current(),
+            routes: signal(Vec::new()),
             query: signal(String::new()),
             search_ref: element_ref(),
             subscriptions: signal(load_subscriptions()),
             settings: signal(load_settings()),
             search: signal(None),
             search_page: signal(1),
-            detail: signal(None),
-            detail_group: signal(None),
-            subscriptions_open: signal(false),
-            gallery_open: signal(false),
             settings_open: signal(false),
             dialog_open: signal(false),
             sheet_open: signal(false),
             sheet_present: signal(false),
             pending_unsubscribe: signal(None),
             pending_auto_download: signal(None),
-            subscription_downloads: signal(None),
             new_episodes: signal(std::collections::HashMap::new()),
             auto_checking: signal(false),
             update_status: signal(UpdateStatus::Idle),
@@ -117,16 +147,24 @@ impl AppState {
         downloads.set_upload_limit(state.upload_limit_bps());
         // Restore any previously saved torrent session immediately on startup.
         downloads.restore_if_present();
+        // Verify completed download paths off the UI thread so episode rows
+        // never issue synchronous filesystem `stat` calls.
+        downloads.verify_history_in_background();
         // Clean up leftovers from a previous in-place self-update (e.g. Windows).
         let _ = std::thread::Builder::new()
             .name("bango-updater-cleanup".to_owned())
             .spawn(crate::data::updater::cleanup_leftovers);
         // Root-owned effects drive check/install tasks so UI rebuilds never cancel them.
         state.start_updater_effects();
-        // The engine publishes snapshots; the interface reads them here, so
-        // no engine thread ever touches a signal.
-        set_interval(Duration::from_millis(500), move || {
-            downloads.refresh(toasts);
+        // The engine publishes snapshots; the interface polls them only while
+        // the engine is running, so idle sessions cost zero timer wakeups.
+        effect(move || {
+            if downloads.is_started() {
+                let handle = set_interval(Duration::from_millis(500), move || {
+                    downloads.refresh(toasts);
+                });
+                cleanup(move || handle.cancel());
+            }
         });
         // Automatic downloading checks soon after startup, then periodically.
         set_timeout(Duration::from_secs(8), move || {
@@ -138,56 +176,70 @@ impl AppState {
         state
     }
 
+    /// The active secondary route stack (bottom to top).
+    pub fn routes(&self) -> Vec<Route> {
+        self.routes.get()
+    }
+
     /// Whether the home page is the one on top: no secondary page is open.
     pub fn is_home(&self) -> bool {
-        !self.subscriptions_open.get()
-            && self.search.get().is_none()
-            && self.detail.get().is_none()
-            && self.subscription_downloads.get().is_none()
-            && !self.gallery_open.get()
+        self.routes.with(|routes| routes.is_empty())
+    }
+
+    /// Pushes `route` onto the top of the navigation stack (moving an existing
+    /// matching route to the top instead of duplicating it).
+    fn push_route(&self, route: Route) {
+        self.routes.update(|routes| {
+            routes.retain(|existing| !existing.matches_kind(&route));
+            routes.push(route);
+        });
+    }
+
+    /// Removes any route matching `pred` from the stack.
+    fn remove_routes(&self, mut pred: impl FnMut(&Route) -> bool) {
+        self.routes.update(|routes| {
+            routes.retain(|route| !pred(route));
+        });
     }
 
     /// Goes back to the home page, closing every secondary page. The next
     /// search starts from an empty field.
     pub fn go_home(&self) {
-        self.subscriptions_open.set(false);
-        self.search.set(None);
-        self.detail.set(None);
-        self.subscription_downloads.set(None);
-        self.gallery_open.set(false);
-        self.query.set(String::new());
-        self.search_page.set(1);
-    }
-
-    /// Whether the subscriptions page is open.
-    pub fn subscriptions_open(&self) -> bool {
-        self.subscriptions_open.get()
+        batch(|| {
+            self.routes.set(Vec::new());
+            self.search.set(None);
+            self.query.set(String::new());
+            self.search_page.set(1);
+        });
     }
 
     /// Opens the subscriptions page.
     pub fn open_subscriptions(&self) {
-        self.subscriptions_open.set(true);
+        self.push_route(Route::Subscriptions);
     }
 
     /// Closes the subscriptions page.
     pub fn close_subscriptions(&self) {
-        self.subscriptions_open.set(false);
-    }
-
-    /// Whether the design system gallery is open.
-    pub fn gallery_open(&self) -> bool {
-        self.gallery_open.get()
+        self.remove_routes(|route| matches!(route, Route::Subscriptions));
     }
 
     /// Shows the gallery, or closes it when it is open.
+    #[cfg(debug_assertions)]
     pub fn toggle_gallery(&self) {
-        let open = !self.gallery_open.get();
-        self.gallery_open.set(open);
+        let on_top = self
+            .routes
+            .with(|routes| matches!(routes.last(), Some(Route::Gallery)));
+        if on_top {
+            self.close_gallery();
+        } else {
+            self.push_route(Route::Gallery);
+        }
     }
 
     /// Closes the gallery.
+    #[cfg(debug_assertions)]
     pub fn close_gallery(&self) {
-        self.gallery_open.set(false);
+        self.remove_routes(|route| matches!(route, Route::Gallery));
     }
 
     /// What the search field holds.
@@ -205,9 +257,24 @@ impl AppState {
         self.search_ref
     }
 
-    /// Focuses the search input.
+    /// Focuses the search input, returning to the home top bar if currently on
+    /// a secondary page that does not mount a search box.
     pub fn focus_search(&self) {
-        self.search_ref.focus();
+        let has_search_box = self.is_home()
+            || self
+                .routes
+                .with_untracked(|routes| matches!(routes.last(), Some(Route::Search)));
+        if has_search_box {
+            self.search_ref.focus();
+        } else {
+            self.go_home();
+            let state = *self;
+            self.root_owner.run(|| {
+                set_timeout(Duration::from_millis(16), move || {
+                    state.search_ref().focus();
+                });
+            });
+        }
     }
 
     /// The query the results page shows.
@@ -215,7 +282,7 @@ impl AppState {
         self.search.get()
     }
 
-    /// The results page's server page, from 1.
+    /// The results page's local page, from 1.
     pub fn search_page(&self) -> usize {
         self.search_page.get()
     }
@@ -232,43 +299,54 @@ impl AppState {
             self.toasts().show("请输入搜索关键词");
             return;
         }
-        self.search_page.set(1);
-        self.search.set(Some(SharedString::from(query)));
+        batch(|| {
+            self.search_page.set(1);
+            self.search.set(Some(SharedString::from(query)));
+            self.push_route(Route::Search);
+        });
     }
 
     /// Closes the results page, leaving the top bar's field empty.
     pub fn close_search(&self) {
-        self.search.set(None);
-        self.query.set(String::new());
-        self.search_page.set(1);
+        batch(|| {
+            self.remove_routes(|route| matches!(route, Route::Search));
+            self.search.set(None);
+            self.query.set(String::new());
+            self.search_page.set(1);
+        });
     }
 
-    /// The bangumi whose detail page is open, if any.
-    pub fn detail(&self) -> Option<BangumiId> {
-        self.detail.get()
-    }
-
-    /// The subtitle group to pre-select when opening the detail page, if any.
-    pub fn detail_initial_group(&self) -> Option<SubgroupId> {
-        self.detail_group.get()
+    /// The subtitle group pre-selected on the top detail route, if any.
+    pub fn detail_initial_group(&self, bangumi: BangumiId) -> Option<SubgroupId> {
+        self.routes.with_untracked(|routes| {
+            routes.iter().rev().find_map(|route| match route {
+                Route::Detail { bangumi: b, group } if *b == bangumi => *group,
+                _ => None,
+            })
+        })
     }
 
     /// Pushes a bangumi's detail page.
     pub fn open_detail(&self, id: BangumiId) {
-        self.detail_group.set(None);
-        self.detail.set(Some(id));
+        self.push_route(Route::Detail {
+            bangumi: id,
+            group: None,
+        });
     }
 
     /// Pushes a bangumi's detail page with `group` pre-selected.
     pub fn open_detail_group(&self, id: BangumiId, group: SubgroupId) {
-        self.detail_group.set(Some(group));
-        self.detail.set(Some(id));
+        self.push_route(Route::Detail {
+            bangumi: id,
+            group: Some(group),
+        });
     }
 
-    /// Pops the detail page.
-    pub fn close_detail(&self) {
-        self.detail.set(None);
-        self.detail_group.set(None);
+    /// Pops the detail page for `id` (or the top-most detail page).
+    pub fn close_detail(&self, id: BangumiId) {
+        self.remove_routes(
+            |route| matches!(route, Route::Detail { bangumi, .. } if *bangumi == id),
+        );
     }
 
     /// Whether the settings dialog is open.

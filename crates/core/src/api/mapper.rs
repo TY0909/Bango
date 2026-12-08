@@ -133,3 +133,82 @@ fn episode(dto: EpisodeDto) -> Episode {
         bangumi_title: dto.bangumi_title.filter(|title| !title.trim().is_empty()),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rewrites_catalog_urls_and_thumbnails() {
+        assert_eq!(
+            absolute_url("/images/a.jpg"),
+            format!("{}/images/a.jpg", super::super::BASE_URL)
+        );
+        assert_eq!(absolute_url("//cdn.test/a.jpg"), "https://cdn.test/a.jpg");
+        assert_eq!(
+            thumbnail_url("https://mikanani.me/images/Bangumi/a.jpg?old=1"),
+            "https://mikanani.me/images/Bangumi/a.jpg?format=webp&width=400&height=560"
+        );
+        assert_eq!(
+            thumbnail_url("https://other.example/cover.png"),
+            "https://other.example/cover.png"
+        );
+    }
+
+    #[test]
+    fn parses_home_detail_and_episodes_fixtures() {
+        let home = parse_home(
+            r#"{
+              "items": [{
+                "id": 4111,
+                "title": "葬送的芙莉莲",
+                "type": "TV",
+                "dayOfWeek": "星期五",
+                "coverUrl": "/images/Bangumi/frieren.jpg",
+                "seasons": [{ "year": 2026, "season": "秋" }]
+              }]
+            }"#,
+        )
+        .expect("parses home");
+        assert_eq!(home.len(), 1);
+        assert_eq!(home[0].id, BangumiId::new(4111));
+        assert_eq!(home[0].broadcast_day, Some(Weekday::Fri));
+        assert_eq!(
+            home[0].cover_url.as_deref(),
+            Some("https://mikanani.me/images/Bangumi/frieren.jpg")
+        );
+
+        let detail = parse_detail(
+            r#"{
+              "id": 4111,
+              "title": "葬送的芙莉莲",
+              "type": "剧场版",
+              "subtitleGroups": [{ "id": 615, "name": "樱都字幕组", "episodeCount": 21 }]
+            }"#,
+        )
+        .expect("parses detail");
+        assert_eq!(detail.kind, BangumiKind::Movie);
+        assert_eq!(detail.groups[0].id, SubgroupId::new(615));
+
+        let page = parse_episodes_page(
+            r#"{
+              "hasMore": true,
+              "items": [{
+                "title": "Ep 01",
+                "hash": "0123456789abcdef0123456789abcdef01234567",
+                "torrentUrl": "/Download/1.torrent",
+                "bangumiId": 0,
+                "bangumiTitle": "   "
+              }]
+            }"#,
+        )
+        .expect("parses episodes");
+        assert!(page.has_more);
+        assert_eq!(
+            page.items[0].magnet.as_deref(),
+            Some("magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567")
+        );
+        assert_eq!(page.items[0].bangumi_id, None);
+        assert_eq!(page.items[0].bangumi_title, None);
+    }
+}

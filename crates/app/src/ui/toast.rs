@@ -28,20 +28,29 @@ struct Message {
 pub struct Toasts {
     manager: Stored<ToastManager<u64, Message>>,
     shown: Signal<Vec<(u64, Message, ToastTransitionStatus)>>,
+    active: Signal<bool>,
     state: ToastStackState,
     next: Stored<u64>,
 }
 
 /// Creates the app's toasts. Call it where the app root's owner is current.
 pub fn toasts() -> Toasts {
+    let active = signal(false);
     let toasts = Toasts {
         manager: stored(ToastManager::new(ToastMotion::sonner())),
         shown: signal(Vec::new()),
+        active,
         state: ToastStackState::new(),
         next: stored(0_u64),
     };
-    // The lifecycle moves with time, not with the app's renders.
-    set_interval(Duration::from_millis(50), move || toasts.tick());
+    // Only tick the toast lifecycle timer while at least one toast is active,
+    // so an idle app performs zero background timer wakeups.
+    effect(move || {
+        if active.get() {
+            let handle = set_interval(Duration::from_millis(50), move || toasts.tick());
+            cleanup(move || handle.cancel());
+        }
+    });
     toasts
 }
 
@@ -63,14 +72,16 @@ impl Toasts {
                 now(),
             );
         });
+        self.active.set(true);
         self.tick();
     }
 
     /// Drops the toast that is leaving.
     fn tick(&self) {
-        let changed = self
-            .manager
-            .with(|manager| manager.advance(now(), self.state.is_expanded()).changed);
+        let (changed, empty) = self.manager.with(|manager| {
+            let res = manager.advance(now(), self.state.is_expanded());
+            (res.changed, manager.is_empty())
+        });
         if changed {
             self.shown.set(self.manager.with(|manager| {
                 manager
@@ -78,6 +89,9 @@ impl Toasts {
                     .map(|(id, message, status)| (*id, message.clone(), status))
                     .collect()
             }));
+        }
+        if empty {
+            self.active.set(false);
         }
     }
 
@@ -108,7 +122,7 @@ impl Toasts {
                         .bg(move || theme().popover)
                         .shadow_lg()
                         .transition_all()
-                        .duration(160.0)
+                        .duration(tokens::motion_base())
                         .starting_class("opacity-0 translate-y-2")
                         .ending_class("opacity-0")
                         .child(

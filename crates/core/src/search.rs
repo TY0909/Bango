@@ -69,3 +69,62 @@ pub fn merge_episodes(target: &mut Vec<Episode>, incoming: Vec<Episode>) {
         target.push(ep);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ep(title: &str, magnet: Option<&str>, bangumi: Option<(u32, &str)>) -> Episode {
+        Episode {
+            title: title.to_owned(),
+            magnet: magnet.map(str::to_owned),
+            torrent: None,
+            size: None,
+            published_at: Some("2026-10-01".to_owned()),
+            bangumi_id: bangumi.map(|(id, _)| BangumiId::new(id)),
+            bangumi_title: bangumi.map(|(_, t)| t.to_owned()),
+        }
+    }
+
+    #[test]
+    fn extracts_bangumi_in_discovery_order_and_counts_releases() {
+        let list = vec![
+            ep("Ep 1", None, Some((10, "A"))),
+            ep("Ep 2", None, Some((20, "B"))),
+            ep("Ep 3", None, Some((10, "A"))),
+            ep("Orphan", None, Some((30, "   "))),
+        ];
+        assert_eq!(
+            bangumi_of(&list),
+            vec![
+                SearchBangumi {
+                    id: BangumiId::new(10),
+                    title: "A".to_owned(),
+                    releases: 2,
+                },
+                SearchBangumi {
+                    id: BangumiId::new(20),
+                    title: "B".to_owned(),
+                    releases: 1,
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn merges_and_deduplicates_by_magnet_hash_or_fallback() {
+        let h1 = "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567";
+        let h1_upper = "magnet:?xt=urn:btih:0123456789ABCDEF0123456789ABCDEF01234567";
+        let mut target = vec![ep("Ep 1", Some(h1), None), ep("No Magnet", None, None)];
+        merge_episodes(
+            &mut target,
+            vec![
+                ep("Ep 1 dup", Some(h1_upper), None),
+                ep("No Magnet", None, None),
+                ep("Ep 2", None, None),
+            ],
+        );
+        assert_eq!(target.len(), 3);
+        assert_eq!(target[2].title, "Ep 2");
+    }
+}

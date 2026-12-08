@@ -46,6 +46,12 @@ impl BadgeTone {
 
 /// A badge showing `label`.
 pub fn badge(label: impl Into<SharedString>, tone: BadgeTone) -> impl IntoElement {
+    let label = label.into();
+    badge_live(move || label.clone(), tone)
+}
+
+/// A badge whose `label` updates reactively without rebuilding its frame.
+pub fn badge_live(label: impl Fn() -> SharedString + 'static, tone: BadgeTone) -> impl IntoElement {
     let element = view()
         .h(px(tokens::badge_height()))
         .px_2()
@@ -53,11 +59,7 @@ pub fn badge(label: impl Into<SharedString>, tone: BadgeTone) -> impl IntoElemen
         .items_center()
         .justify_center()
         .flex_shrink(0.0)
-        .child(
-            text(label.into())
-                .text_xs()
-                .text_color(move || tone.foreground()),
-        );
+        .child(text(label).text_xs().text_color(move || tone.foreground()));
     match tone.background() {
         Some(background) => element.bg(move || background),
         None => element.border_1().border_color(move || theme().border),

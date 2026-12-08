@@ -214,3 +214,95 @@ fn search_merges_multiple_pages_and_paginates_locally() {
     app.wait_for("[字幕组] 鬼灭之刃 刀匠村篇 - 01")
         .expect("page-2 release renders on local page 3");
 }
+
+#[test]
+fn search_to_detail_preserves_stack_and_home_movie_empty_state() {
+    let base = bango_core::api::BASE_URL;
+    let search_with_bangumi = r#"{
+      "items": [
+        {
+          "title": "[樱都字幕组] 葬送的芙莉莲 - 28 [1080p]",
+          "magnetUrl": "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567",
+          "size": "1.2GB",
+          "publishedAt": "2026-11-21T18:08:27",
+          "bangumiId": 4111,
+          "bangumiTitle": "葬送的芙莉莲"
+        }
+      ]
+    }"#;
+    let tv_only_home = r#"{
+      "items": [
+        { "id": 4111, "title": "葬送的芙莉莲", "type": "TV", "dayOfWeek": "星期五" }
+      ]
+    }"#;
+    let mut app = start(StubNetwork::new([
+        (format!("GET {base}/api/v1/bangumi"), json(tv_only_home)),
+        (
+            format!("GET {base}/api/v1/search?q=%E8%8A%99%E8%8E%89%E8%8E%B2&page=1&pageSize=100"),
+            json(search_with_bangumi),
+        ),
+        (format!("GET {base}/api/v1/bangumi/4111"), json(DETAIL)),
+        (
+            format!(
+                "GET {base}/api/v1/bangumi/4111/episodes?page=1&pageSize=100&subtitleGroupId=615"
+            ),
+            json(EPISODES),
+        ),
+    ]));
+
+    app.wait_for("葬送的芙莉莲").expect("home renders");
+    app.press("剧场版").expect("movie filter tab");
+    app.wait_for("当前没有剧场版")
+        .expect("movie tab empty state renders");
+    app.press("全部").expect("back to all tab");
+
+    app.type_text("label:搜索番剧或字幕组", "芙莉莲")
+        .expect("types query");
+    app.press_key("Enter").expect("submits search");
+    app.wait_for("相关番剧（1）")
+        .expect("search discovers bangumi");
+    app.press("role:button[葬送的芙莉莲]")
+        .expect("opens detail from search");
+    app.wait_for("樱都字幕组(21)").expect("detail renders");
+    app.press("label:返回").expect("pops detail back to search");
+    app.wait_for("相关番剧（1）")
+        .expect("search results remain on stack under detail");
+    app.press("label:返回").expect("pops search back to home");
+    app.wait_for("我的订阅").expect("home top bar is back");
+}
+
+#[test]
+fn search_reports_partial_page_failure() {
+    let page1_items: Vec<String> = (1..=100)
+        .map(|i| {
+            format!(
+                r#"{{"title":"[字幕组] 测试番剧 - {i:03}","magnetUrl":"magnet:?xt=urn:btih:{i:040x}","size":"1.0GB","publishedAt":"2026-08-05T12:00:00"}}"#
+            )
+        })
+        .collect();
+    let page1 = format!(r#"{{"items":[{}]}}"#, page1_items.join(","));
+    let mut err_response = StubResponse::default();
+    err_response.status = 500;
+    err_response.body = b"error".to_vec();
+
+    let base = bango_core::api::BASE_URL;
+    let mut app = start(StubNetwork::new([
+        (format!("GET {base}/api/v1/bangumi"), json(HOME)),
+        (
+            format!("GET {base}/api/v1/search?q=%E6%B5%8B%E8%AF%95&page=1&pageSize=100"),
+            json(&page1),
+        ),
+        (
+            format!("GET {base}/api/v1/search?q=%E6%B5%8B%E8%AF%95&page=2&pageSize=100"),
+            err_response,
+        ),
+    ]));
+
+    app.wait_for("葬送的芙莉莲").expect("home renders");
+    app.type_text("label:搜索番剧或字幕组", "测试")
+        .expect("types query");
+    app.press_key("Enter").expect("submits search");
+    app.wait_for("共 100 条（部分结果加载失败）")
+        .expect("partial failure notice is shown");
+    app.wait_for("重试").expect("retry button is shown");
+}

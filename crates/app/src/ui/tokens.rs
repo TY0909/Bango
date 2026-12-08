@@ -21,7 +21,7 @@ pub fn radius() -> Points {
 
 /// The corner radius of cards and grouped surfaces (`radius-card`).
 pub fn radius_card() -> Points {
-    px(number("radius-card", 14.0))
+    px(number("radius-card", 12.0))
 }
 
 /// The corner radius of badges (`radius-badge`).
@@ -61,12 +61,28 @@ pub fn badge_height() -> f32 {
 
 /// The minimum height of the app's top bar (`topbar-min`).
 pub fn topbar_min() -> f32 {
-    number("topbar-min", 44.0)
+    number("topbar-min", 48.0)
 }
 
 /// The height of a progress bar (`progress-height`).
 pub fn progress_height() -> f32 {
-    number("progress-height", 4.0)
+    number("progress-height", 6.0)
+}
+
+/// The active tab background (`tab-active`), elevated above the muted track
+/// in both light and dark appearances.
+pub fn tab_active() -> AdaptiveColor {
+    theme().color("tab-active").unwrap_or_else(|| theme().card)
+}
+
+/// Fast micro-transition duration in milliseconds (`motion-fast`).
+pub fn motion_fast() -> f32 {
+    number("motion-fast", 100.0)
+}
+
+/// Base transition duration in milliseconds (`motion-base`).
+pub fn motion_base() -> f32 {
+    number("motion-base", 160.0)
 }
 
 /// The text color on a `destructive` surface (`destructive-foreground`),
@@ -167,7 +183,7 @@ pub fn menu_item_height() -> f32 {
 
 /// The width of a dialog panel (`dialog-width`).
 pub fn dialog_width() -> f32 {
-    number("dialog-width", 420.0)
+    number("dialog-width", 480.0)
 }
 
 /// The width of a sheet panel (`sheet-width`).
@@ -180,19 +196,19 @@ pub fn toast_width() -> f32 {
     number("toast-width", 340.0)
 }
 
-/// The width of a poster card (`card-width`).
+/// The minimum width of a poster card (`card-width`).
 pub fn card_width() -> f32 {
-    number("card-width", 176.0)
+    number("card-width", 160.0)
 }
 
-/// The height of a poster card's cover (`cover-height`).
+/// The reference height of a poster card's cover (`cover-height`).
 pub fn cover_height() -> f32 {
-    number("cover-height", 246.0)
+    number("cover-height", 220.0)
 }
 
 /// The widest the content column grows (`grid-max`).
 pub fn grid_max() -> f32 {
-    number("grid-max", 1120.0)
+    number("grid-max", 1440.0)
 }
 
 /// The widest a block of prose grows, for a readable measure (`prose-max`).

@@ -294,3 +294,77 @@ fn split_words(text: &str) -> impl Iterator<Item = &str> {
 fn has_word(lower: &str, needle: &str) -> bool {
     split_words(lower).any(|w| w == needle)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_episode_formats_and_tags() {
+        let cases = [
+            (
+                "[北宇治字幕组] 药屋少女的呢喃 - 58 [WebRip][1080p][简日][MP4]",
+                Some("第 58 话"),
+                Some("1080p"),
+                Some("简日"),
+                Some("MP4"),
+            ),
+            (
+                "[ANi] 葬送的芙莉莲 [07v2][2160p][Baha][繁中][MKV]",
+                Some("第 07 话"),
+                Some("2160p"),
+                Some("繁体"),
+                Some("MKV"),
+            ),
+            (
+                "【喵萌奶茶屋】第12话 [4K][CHS][MP4]",
+                Some("第 12 话"),
+                Some("2160p"),
+                Some("简体"),
+                Some("MP4"),
+            ),
+            (
+                "[桜都字幕组] 某番 [01-12 Fin][1080p][CHS&CHT]",
+                Some("01-12 合集"),
+                Some("1080p"),
+                Some("简繁"),
+                None,
+            ),
+            (
+                "[LoliHouse] 某番 [SP01][720p][CHS_JP]",
+                Some("SP01"),
+                Some("720p"),
+                Some("简日"),
+                None,
+            ),
+            (
+                "[SweetSub] 某番 [OVA][1920x1080][CHT]",
+                Some("OVA"),
+                Some("1080p"),
+                Some("繁体"),
+                None,
+            ),
+            (
+                "Some Show EP03 1080p",
+                Some("第 03 话"),
+                Some("1080p"),
+                None,
+                None,
+            ),
+        ];
+        for (title, ep, res, lang, fmt) in cases {
+            let parsed = parse_release(title);
+            assert_eq!(parsed.episode.as_deref(), ep, "title: {title}");
+            assert_eq!(parsed.resolution, res, "title: {title}");
+            assert_eq!(parsed.language, lang, "title: {title}");
+            assert_eq!(parsed.format, fmt, "title: {title}");
+        }
+    }
+
+    #[test]
+    fn ignores_years_as_episode_numbers_and_builds_tags() {
+        let parsed = parse_release("[Group] Title [2026][1080p][简日][MKV]");
+        assert_eq!(parsed.episode, None);
+        assert_eq!(parsed.tags(), vec!["1080p", "简日", "MKV"]);
+    }
+}

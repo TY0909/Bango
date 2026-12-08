@@ -78,11 +78,12 @@ impl IntoElement for Progress {
         let indeterminate = std::rc::Rc::new(self.indeterminate);
         let tone = std::rc::Rc::new(self.tone);
 
-        // Subtle pulse while indeterminate (only ticks while fetching metadata).
+        // Gentle breathe while indeterminate (only ticks while fetching metadata
+        // and when the system does not request reduced motion).
         let bright = signal(true);
         let indet_tick = indeterminate.clone();
         effect(move || {
-            if indet_tick() {
+            if indet_tick() && !reduce_motion() {
                 let handle = set_interval(Duration::from_millis(750), move || {
                     bright.update(|on| *on = !*on);
                 });
@@ -113,9 +114,25 @@ impl IntoElement for Progress {
                     ProgressTone::Success => tokens::success(),
                     ProgressTone::Danger => theme().destructive,
                 };
-                let styled = indicator.h_full().rounded_full().bg(color).transition_all();
+                let styled = indicator
+                    .h_full()
+                    .rounded_full()
+                    .bg(color)
+                    .transition_all()
+                    .duration(if indet_style() {
+                        700.0
+                    } else {
+                        tokens::motion_base()
+                    })
+                    .ease_in_out();
                 if indet_style() {
-                    let alpha = if bright.get() { 0.4 } else { 0.15 };
+                    let alpha = if reduce_motion() {
+                        0.35
+                    } else if bright.get() {
+                        0.45
+                    } else {
+                        0.15
+                    };
                     styled.w_full().opacity(alpha)
                 } else {
                     styled

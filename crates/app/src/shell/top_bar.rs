@@ -1,29 +1,42 @@
 //! The home page's top bar and the downloads trigger every page shows.
 
+use nsh_base::theme;
 use nsh_core::geometry::px;
 use nsh_core::prelude::*;
 
 use super::AppState;
 use crate::ui;
 
-/// The downloads-center button with an active-task count badge.
+/// The downloads-center button with an overlaid active-task count badge so
+/// appearing or changing counts never shift adjacent top-bar controls.
 pub fn downloads_trigger(state: AppState) -> impl IntoElement {
     view()
-        .flex_row()
-        .items_center()
-        .gap_1()
-        .child(dynamic(move || {
-            let count = state.downloads().active_count();
-            if count == 0 {
-                return view().into_element();
-            }
-            ui::badge(count.to_string(), ui::BadgeTone::Outline).into_element()
-        }))
+        .relative()
         .child(
             ui::icon_button(ui::IconName::Download, "下载中心")
                 .tooltip("下载中心")
                 .on_press(move || state.set_sheet_open(true)),
         )
+        .child(dynamic(move || {
+            let count = state.downloads().active_count();
+            if count == 0 {
+                return view().into_element();
+            }
+            view()
+                .absolute()
+                .top_0()
+                .right_0()
+                .pointer_events(PointerEvents::None)
+                .rounded_full()
+                .px_1()
+                .bg(move || theme().primary)
+                .child(
+                    text(count.to_string())
+                        .text_xs()
+                        .text_color(move || theme().primary_foreground),
+                )
+                .into_element()
+        }))
 }
 
 /// The app's own top bar: subscriptions, search, downloads and settings.

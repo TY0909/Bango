@@ -90,11 +90,13 @@ impl AppState {
             return;
         };
         self.pending_unsubscribe.set(None);
-        if self.subscription_downloads.get()
-            == Some((subscription.bangumi_id, subscription.group_id))
-        {
-            self.subscription_downloads.set(None);
-        }
+        self.remove_routes(|route| {
+            matches!(
+                route,
+                super::Route::SubscriptionDownloads { bangumi, group }
+                    if *bangumi == subscription.bangumi_id && *group == subscription.group_id
+            )
+        });
         let mut all = self.subscriptions.get();
         if !all.remove(subscription.bangumi_id, subscription.group_id) {
             return;
@@ -109,7 +111,7 @@ impl AppState {
         }
         if remove_folder {
             let folder = self.subscription_folder(&subscription);
-            self.downloads().remove_folder(folder);
+            self.downloads().remove_folder(folder, self.toasts());
         }
     }
 
@@ -123,8 +125,10 @@ impl AppState {
         self.new_episodes.update(|counts| {
             counts.remove(&(subscription.bangumi_id.get(), subscription.group_id.get()));
         });
-        self.subscription_downloads
-            .set(Some((subscription.bangumi_id, subscription.group_id)));
+        self.push_route(super::Route::SubscriptionDownloads {
+            bangumi: subscription.bangumi_id,
+            group: subscription.group_id,
+        });
     }
 
     /// How many new episodes a subscription has since its last check.
@@ -138,17 +142,17 @@ impl AppState {
 
     /// Closes the downloaded episodes page.
     pub fn close_subscription_downloads(&self) {
-        self.subscription_downloads.set(None);
-    }
-
-    /// Whether the downloaded episodes page is open.
-    pub fn subscription_downloads_open(&self) -> bool {
-        self.subscription_downloads.get().is_some()
+        self.remove_routes(|route| matches!(route, super::Route::SubscriptionDownloads { .. }));
     }
 
     /// The subscription whose downloaded episodes are shown.
     pub fn subscription_downloads(&self) -> Option<Subscription> {
-        let (bangumi, group) = self.subscription_downloads.get()?;
+        let (bangumi, group) = self.routes.with(|routes| {
+            routes.iter().rev().find_map(|route| match route {
+                super::Route::SubscriptionDownloads { bangumi, group } => Some((*bangumi, *group)),
+                _ => None,
+            })
+        })?;
         self.subscriptions.get().get(bangumi, group).cloned()
     }
 
@@ -214,10 +218,9 @@ impl AppState {
             if let Some(episodes) = fetched_episodes {
                 self.backfill_existing(current, episodes);
             } else {
-                // Dialog is about to unmount; schedule on root timer rather than
-                // the dialog's reactive scope so the fetch is not cancelled.
+                // Run under the root owner so unmounting the dialog never cancels the fetch.
                 let state = *self;
-                set_timeout(Duration::from_millis(50), move || {
+                self.root_owner.run(|| {
                     spawn(async move {
                         match crate::data::catalog::episodes(
                             current.bangumi_id,
@@ -233,8 +236,10 @@ impl AppState {
             }
         } else {
             let state = *self;
-            set_timeout(Duration::from_millis(300), move || {
-                state.check_subscriptions();
+            self.root_owner.run(|| {
+                set_timeout(Duration::from_millis(300), move || {
+                    state.check_subscriptions();
+                });
             });
         }
     }

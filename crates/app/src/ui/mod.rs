@@ -32,7 +32,7 @@ pub mod tokens;
 pub mod tooltip;
 
 pub use avatar::{avatar, avatar_icon};
-pub use badge::{BadgeTone, badge};
+pub use badge::{BadgeTone, badge, badge_live};
 pub use button::{Button, ButtonSize, ButtonVariant, button, icon_button};
 pub use checkbox::checkbox;
 pub use dialog::dialog;

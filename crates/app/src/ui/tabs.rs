@@ -50,9 +50,12 @@ pub fn tabs(
                 .rounded(tokens::radius())
                 .justify_center()
                 .focus_visible(tokens::focus_ring)
+                .transition_colors()
+                .duration(tokens::motion_fast())
+                .ease_out()
                 .bg(move || {
                     if selected.get() {
-                        theme().card
+                        tokens::tab_active()
                     } else {
                         theme().muted
                     }

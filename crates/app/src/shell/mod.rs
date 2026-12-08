@@ -5,7 +5,6 @@
 //! logic. Screens read [`AppState`] through its methods and never touch the
 //! signals inside it.
 
-use bango_core::BangumiId;
 use nsh_base::{nav_page, nav_stack, theme};
 use nsh_core::prelude::*;
 
@@ -18,7 +17,7 @@ mod state;
 mod top_bar;
 
 pub use import::{import_args, import_file, import_url, quit_app, show_main_window};
-pub use state::{AppState, UpdateStatus};
+pub use state::{AppState, Route, UpdateStatus};
 pub use top_bar::downloads_trigger;
 
 use dialogs::{about_dialog, settings_dialog};
@@ -52,71 +51,10 @@ pub fn shell(state: AppState) -> impl IntoElement {
                         .header_visible(false)
                         .child(screens::home::page(state)),
                 )
-                .child(when(
-                    move || state.subscriptions_open(),
-                    move || {
-                        nav_page()
-                            .key("subscriptions")
-                            .title("我的订阅")
-                            .header_visible(false)
-                            .on_dismiss(move || state.close_subscriptions())
-                            .child(screens::subscriptions::page(state))
-                    },
-                ))
-                .child(when(
-                    move || state.gallery_open(),
-                    move || {
-                        nav_page()
-                            .key("gallery")
-                            .title("设计系统")
-                            .header_visible(false)
-                            .on_dismiss(move || state.close_gallery())
-                            .child(screens::gallery::page(state))
-                    },
-                ))
-                .child(when(
-                    move || state.search().is_some(),
-                    move || {
-                        nav_page()
-                            .key("search")
-                            .title("搜索")
-                            .header_visible(false)
-                            .on_dismiss(move || state.close_search())
-                            .child(screens::search::page(state))
-                    },
-                ))
-                .child(when(
-                    move || state.subscription_downloads_open(),
-                    move || {
-                        let key = state
-                            .subscription_downloads()
-                            .map(|subscription| {
-                                format!(
-                                    "downloads-{}-{}",
-                                    subscription.bangumi_id.get(),
-                                    subscription.group_id.get()
-                                )
-                            })
-                            .unwrap_or_else(|| "downloads".to_owned());
-                        nav_page()
-                            .key(key)
-                            .title("已下载")
-                            .header_visible(false)
-                            .on_dismiss(move || state.close_subscription_downloads())
-                            .child(screens::subscription_downloads::page(state))
-                    },
-                ))
-                .child(when(
-                    move || state.detail().is_some(),
-                    move || {
-                        let id = state.detail().unwrap_or(BangumiId::new(0));
-                        nav_page()
-                            .key(format!("detail-{}", id.get()))
-                            .title("详情")
-                            .header_visible(false)
-                            .on_dismiss(move || state.close_detail())
-                            .child(screens::detail::page(state, id))
-                    },
+                .child(each(
+                    move || state.routes(),
+                    Route::key,
+                    move |route, _| route_page(state, route.get_untracked()),
                 )),
         )
         .child(settings_dialog(state))
@@ -133,4 +71,42 @@ pub fn shell(state: AppState) -> impl IntoElement {
                 .items_center()
                 .child(state.toasts().host()),
         )
+}
+
+/// Maps one pushed [`Route`] to its [`nav_page`] in the stack.
+fn route_page(state: AppState, route: Route) -> impl IntoElement {
+    let key = route.key();
+    match route {
+        Route::Subscriptions => nav_page()
+            .key(key)
+            .title("我的订阅")
+            .header_visible(false)
+            .on_dismiss(move || state.close_subscriptions())
+            .child(screens::subscriptions::page(state)),
+        Route::Search => nav_page()
+            .key(key)
+            .title("搜索")
+            .header_visible(false)
+            .on_dismiss(move || state.close_search())
+            .child(screens::search::page(state)),
+        Route::SubscriptionDownloads { .. } => nav_page()
+            .key(key)
+            .title("已下载")
+            .header_visible(false)
+            .on_dismiss(move || state.close_subscription_downloads())
+            .child(screens::subscription_downloads::page(state)),
+        Route::Detail { bangumi, .. } => nav_page()
+            .key(key)
+            .title("详情")
+            .header_visible(false)
+            .on_dismiss(move || state.close_detail(bangumi))
+            .child(screens::detail::page(state, bangumi)),
+        #[cfg(debug_assertions)]
+        Route::Gallery => nav_page()
+            .key(key)
+            .title("设计系统")
+            .header_visible(false)
+            .on_dismiss(move || state.close_gallery())
+            .child(screens::gallery::page(state)),
+    }
 }

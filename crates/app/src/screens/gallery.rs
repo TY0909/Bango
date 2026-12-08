@@ -14,8 +14,35 @@ use bango_core::{Bangumi, BangumiId, BangumiKind, SubgroupId, SubtitleGroup, Wee
 
 use crate::{shell::AppState, ui, ui::tokens};
 
+/// Local interactive demo state owned solely by the development gallery.
+#[derive(Clone, Copy)]
+struct GalleryDemo {
+    presses: Signal<u32>,
+    text: Signal<String>,
+    switch_on: Signal<bool>,
+    checkbox_on: Signal<bool>,
+    tab: Signal<SharedString>,
+    menu_choice: Signal<SharedString>,
+    select_value: Signal<SharedString>,
+}
+
+impl GalleryDemo {
+    fn new() -> Self {
+        Self {
+            presses: signal(0_u32),
+            text: signal(String::new()),
+            switch_on: signal(false),
+            checkbox_on: signal(true),
+            tab: signal(SharedString::from("all")),
+            menu_choice: signal(SharedString::default()),
+            select_value: signal(SharedString::from("tv")),
+        }
+    }
+}
+
 /// The gallery page.
 pub fn page(state: AppState) -> impl IntoElement {
+    let demo = GalleryDemo::new();
     view()
         .size_full()
         .flex_col()
@@ -32,13 +59,13 @@ pub fn page(state: AppState) -> impl IntoElement {
                         .max_w(px(tokens::grid_max()))
                         .gap_8()
                         .flex_col()
-                        .child(intro(state))
-                        .child(buttons(state))
-                        .child(inputs(state))
-                        .child(selection(state))
+                        .child(intro(demo))
+                        .child(buttons(demo))
+                        .child(inputs(demo))
+                        .child(selection(demo))
                         .child(badges())
                         .child(rows())
-                        .child(overlays(state))
+                        .child(overlays(demo))
                         .child(windows(state))
                         .child(loading())
                         .child(toasts_section(state))
@@ -50,7 +77,7 @@ pub fn page(state: AppState) -> impl IntoElement {
 }
 
 /// What the gallery is for and what the demo interactions counted.
-fn intro(state: AppState) -> impl IntoElement {
+fn intro(demo: GalleryDemo) -> impl IntoElement {
     view()
         .flex_col()
         .gap_2()
@@ -60,7 +87,7 @@ fn intro(state: AppState) -> impl IntoElement {
                 .text_color(move || theme().muted_foreground),
         )
         .child(
-            text(move || format!("交互 {}", state.presses()))
+            text(move || format!("交互 {}", demo.presses.get()))
                 .text_sm()
                 .text_color(move || theme().muted_foreground),
         )
@@ -76,13 +103,13 @@ fn section(title: &'static str, body: impl IntoElement) -> impl IntoElement {
 }
 
 /// Buttons: variants, sizes, icons and states.
-fn buttons(state: AppState) -> impl IntoElement {
+fn buttons(demo: GalleryDemo) -> impl IntoElement {
     let variants = view()
         .flex_row()
         .flex_wrap()
         .gap_2()
         .items_center()
-        .child(ui::button("主按钮").on_press(move || state.record_press()))
+        .child(ui::button("主按钮").on_press(move || demo.presses.update(|n| *n += 1)))
         .child(ui::button("次按钮").variant(ui::ButtonVariant::Secondary))
         .child(ui::button("描边").variant(ui::ButtonVariant::Outline))
         .child(ui::button("幽灵").variant(ui::ButtonVariant::Ghost))
@@ -121,10 +148,10 @@ fn buttons(state: AppState) -> impl IntoElement {
 }
 
 /// Inputs: the text field and its field wrapper.
-fn inputs(state: AppState) -> impl IntoElement {
+fn inputs(demo: GalleryDemo) -> impl IntoElement {
     let text_control = view().w_full().child(
-        ui::input(move || state.demo_text(), "输入番剧名称")
-            .on_change(move |value| state.set_demo_text(value)),
+        ui::input(move || demo.text.get(), "输入番剧名称")
+            .on_change(move |value| demo.text.set(value.to_owned())),
     );
     section(
         "输入",
@@ -139,14 +166,14 @@ fn inputs(state: AppState) -> impl IntoElement {
                 ui::field("错误状态")
                     .error("这个名字没有匹配的番剧")
                     .control(
-                        ui::input(move || state.demo_text(), "错误示例")
-                            .on_change(move |value| state.set_demo_text(value)),
+                        ui::input(move || demo.text.get(), "错误示例")
+                            .on_change(move |value| demo.text.set(value.to_owned())),
                     ),
             )
             .child(
                 // Bound, not read once: a value read in the component body
                 // would describe the first render forever.
-                text(move || text_or_empty(state))
+                text(move || text_or_empty(demo))
                     .text_xs()
                     .text_color(move || theme().muted_foreground),
             ),
@@ -154,8 +181,8 @@ fn inputs(state: AppState) -> impl IntoElement {
 }
 
 /// What the demo field currently holds, for the gallery to show.
-fn text_or_empty(state: AppState) -> String {
-    let text = state.demo_text();
+fn text_or_empty(demo: GalleryDemo) -> String {
+    let text = demo.text.get();
     if text.is_empty() {
         "当前输入:(空)".to_owned()
     } else {
@@ -164,7 +191,7 @@ fn text_or_empty(state: AppState) -> String {
 }
 
 /// Switches, checkboxes and tabs.
-fn selection(state: AppState) -> impl IntoElement {
+fn selection(demo: GalleryDemo) -> impl IntoElement {
     section(
         "选择",
         ui::card()
@@ -175,9 +202,9 @@ fn selection(state: AppState) -> impl IntoElement {
                     .items_center()
                     .gap_3()
                     .child(ui::switch(
-                        move || state.demo_switch(),
+                        move || demo.switch_on.get(),
                         "自动下载新一集",
-                        move |on| state.set_demo_switch(on),
+                        move |on| demo.switch_on.set(on),
                     ))
                     .child(
                         text("自动下载新一集")
@@ -187,9 +214,9 @@ fn selection(state: AppState) -> impl IntoElement {
             )
             .child(ui::separator())
             .child(ui::checkbox(
-                move || state.demo_checkbox(),
+                move || demo.checkbox_on.get(),
                 "下载完成后提醒",
-                move |checked| state.set_demo_checkbox(checked),
+                move |checked| demo.checkbox_on.set(checked),
             ))
             .child(ui::separator())
             .child(
@@ -203,12 +230,12 @@ fn selection(state: AppState) -> impl IntoElement {
                             ui::select_option("tv", "TV"),
                             ui::select_option("movie", "剧场版"),
                         ],
-                        move || state.demo_select(),
+                        move || demo.select_value.get(),
                         "选择类型",
-                        move |value| state.set_demo_select(value),
+                        move |value| demo.select_value.set(SharedString::from(value.to_owned())),
                     )))
                     .child(
-                        text(move || format!("当前选择:{}", state.demo_select()))
+                        text(move || format!("当前选择:{}", demo.select_value.get()))
                             .text_xs()
                             .text_color(move || theme().muted_foreground),
                     ),
@@ -220,11 +247,11 @@ fn selection(state: AppState) -> impl IntoElement {
                     ui::tab("tv", "TV"),
                     ui::tab("movie", "剧场版"),
                 ],
-                move || state.demo_tab(),
-                move |id| state.set_demo_tab(id),
+                move || demo.tab.get(),
+                move |id| demo.tab.set(SharedString::from(id.to_owned())),
             ))
             .child(
-                text(move || format!("当前分类:{}", state.demo_tab()))
+                text(move || format!("当前分类:{}", demo.tab.get()))
                     .text_xs()
                     .text_color(move || theme().muted_foreground),
             ),
@@ -232,7 +259,7 @@ fn selection(state: AppState) -> impl IntoElement {
 }
 
 /// Overlays: tooltip, popover and menu.
-fn overlays(state: AppState) -> impl IntoElement {
+fn overlays(demo: GalleryDemo) -> impl IntoElement {
     let tooltip_row = view()
         .flex_row()
         .items_center()
@@ -263,20 +290,20 @@ fn overlays(state: AppState) -> impl IntoElement {
         .child(
             ui::menu(ui::button("操作").variant(ui::ButtonVariant::Outline))
                 .item("复制磁力链接", move || {
-                    state.set_demo_menu_choice("复制磁力链接")
+                    demo.menu_choice.set(SharedString::from("复制磁力链接"))
                 })
                 .item("在浏览器中打开", move || {
-                    state.set_demo_menu_choice("在浏览器中打开")
+                    demo.menu_choice.set(SharedString::from("在浏览器中打开"))
                 })
                 .separator()
                 .disabled_item("重新下载(已在进行)")
                 .destructive_item("移出订阅", move || {
-                    state.set_demo_menu_choice("移出订阅")
+                    demo.menu_choice.set(SharedString::from("移出订阅"))
                 }),
         )
         .child(
             text(move || {
-                let choice = state.demo_menu_choice();
+                let choice = demo.menu_choice.get();
                 if choice.is_empty() {
                     "当前选择:(无)".to_owned()
                 } else {

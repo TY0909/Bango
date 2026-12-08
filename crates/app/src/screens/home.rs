@@ -1,12 +1,14 @@
 //! The home page: the season in progress.
 
 use bango_core::{ApiError, Bangumi, BangumiKind, Weekday};
-use nsh_base::theme;
 use nsh_core::geometry::px;
 use nsh_core::prelude::*;
 
 use crate::{
-    components::{bangumi_card::bangumi_card_marked, error_card::error_card},
+    components::{
+        bangumi_card::{CardMetaOptions, bangumi_card_with_options, poster_grid, skeleton_card},
+        error_card::error_card,
+    },
     data,
     shell::AppState,
     ui,
@@ -136,11 +138,11 @@ fn content(
                 view()
                     .flex_col()
                     .gap_4()
-                    .child(ui::tabs(
+                    .child(view().flex_row().child(ui::tabs(
                         tabs,
                         move || SharedString::from(filter.get().key()),
                         move |key| filter.set(HomeFilter::from_key(key)),
-                    ))
+                    )))
                     .child(dynamic(move || {
                         let active = filter.get();
                         let items = home
@@ -150,66 +152,43 @@ fn content(
                             .filter(|bangumi| active.matches(bangumi))
                             .collect::<Vec<_>>();
                         if items.is_empty() {
-                            return ui::empty_state(
-                                ui::IconName::List,
-                                "这一天没有新番",
-                                "换一个日期,或查看全部本季新番。",
-                            )
-                            .into_element();
+                            let (title, detail) = match active {
+                                HomeFilter::Movie => ("当前没有剧场版", "本季暂未收录剧场版作品。"),
+                                _ => ("这一天没有新番", "换一个日期，或查看全部本季新番。"),
+                            };
+                            return ui::empty_state(ui::IconName::List, title, detail)
+                                .into_element();
                         }
-                        grid(state, items).into_element()
+                        grid(state, items, matches!(active, HomeFilter::Day(_))).into_element()
                     }))
             },
         ))
 }
 
-/// The poster cards, four or more to a row depending on the window.
-fn grid(state: AppState, items: Vec<Bangumi>) -> impl IntoElement {
-    view()
-        .flex_row()
-        .flex_wrap()
-        .gap_x_5()
-        .gap_y_6()
-        .children(items.into_iter().map(move |bangumi| {
-            let id = bangumi.id;
-            bangumi_card_marked(
-                bangumi,
-                move || {
-                    let new_count = state.bangumi_new_episode_count(id);
-                    if new_count > 0 {
-                        Some((format!("{new_count} 新"), ui::BadgeTone::Success))
-                    } else if state.is_bangumi_subscribed(id) {
-                        Some(("已订阅".to_owned(), ui::BadgeTone::Success))
-                    } else {
-                        None
-                    }
-                },
-                move || state.open_detail(id),
-            )
-        }))
+/// The poster cards, flowing evenly across the available width.
+fn grid(state: AppState, items: Vec<Bangumi>, hide_day: bool) -> impl IntoElement {
+    let options = CardMetaOptions { hide_day };
+    poster_grid().children(items.into_iter().map(move |bangumi| {
+        let id = bangumi.id;
+        bangumi_card_with_options(
+            bangumi,
+            options,
+            move || {
+                let new_count = state.bangumi_new_episode_count(id);
+                if new_count > 0 {
+                    Some((format!("{new_count} 新"), ui::BadgeTone::Success))
+                } else if state.is_bangumi_subscribed(id) {
+                    Some(("已订阅".to_owned(), ui::BadgeTone::Neutral))
+                } else {
+                    None
+                }
+            },
+            move || state.open_detail(id),
+        )
+    }))
 }
 
 /// Placeholder cards while the listing loads.
 fn skeleton_grid() -> impl IntoElement {
-    view()
-        .flex_row()
-        .flex_wrap()
-        .gap_x_5()
-        .gap_y_6()
-        .children((0..8).map(|_| {
-            view()
-                .w(px(tokens::card_width()))
-                .flex_col()
-                .gap_2()
-                .p_2()
-                .child(
-                    view()
-                        .w_full()
-                        .h(px(tokens::cover_height()))
-                        .rounded(tokens::radius())
-                        .bg(move || theme().muted),
-                )
-                .child(ui::skeleton())
-                .child(ui::skeleton())
-        }))
+    poster_grid().children((0..8).map(|_| skeleton_card()))
 }

@@ -1,12 +1,31 @@
 //! A bangumi's poster card: cover, title and what the listing knows.
 
-use bango_core::{Bangumi, api::thumbnail_url};
+use bango_core::{Bangumi, BangumiKind, api::thumbnail_url, download::updated_label};
 use nsh_base::theme;
 use nsh_core::element::{FontWeight, ResizeMode};
-use nsh_core::geometry::px;
 use nsh_core::prelude::*;
 
 use crate::ui::{self, tokens};
+
+/// Display context for a poster card so views like weekday filters can omit
+/// redundant metadata.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct CardMetaOptions {
+    /// Hide the broadcast weekday (e.g. when viewing a specific weekday tab).
+    pub hide_day: bool,
+}
+
+/// A responsive fluid poster grid whose columns fill the available width evenly
+/// starting at `card-width` (`160px` minimum).
+pub fn poster_grid() -> View {
+    let min_w = tokens::card_width() as u32;
+    view()
+        .w_full()
+        .grid()
+        .grid_template_columns(format!("repeat(auto-fill, minmax({min_w}px, 1fr))"))
+        .gap_x_5()
+        .gap_y_6()
+}
 
 /// A card for `bangumi`; `on_press` opens it.
 pub fn bangumi_card(bangumi: Bangumi, on_press: impl Fn() + 'static) -> impl IntoElement {
@@ -20,27 +39,25 @@ pub fn bangumi_card_marked(
     badge: impl Fn() -> Option<(String, ui::BadgeTone)> + 'static,
     on_press: impl Fn() + 'static,
 ) -> impl IntoElement {
-    let title = bangumi.title.clone();
-    let cover = view()
-        .relative()
-        .w_full()
-        .child(poster_cover(bangumi.cover_url.as_deref()))
-        .child(dynamic(move || match badge() {
-            Some((label, tone)) => view()
-                .absolute()
-                .top_2()
-                .right_2()
-                .rounded(tokens::radius())
-                .bg(move || theme().background)
-                .child(ui::badge(label, tone))
-                .into_element(),
-            None => view().into_element(),
-        }));
-    let kind = bangumi.kind;
-    let updated = bangumi.updated_at.clone();
-    let day = bangumi.broadcast_day.map(|day| day.label());
+    bangumi_card_with_options(bangumi, CardMetaOptions::default(), badge, on_press)
+}
 
-    let updated = updated.as_deref().map(updated_label);
+/// A card for `bangumi` with display options and an optional reactive corner badge.
+pub fn bangumi_card_with_options(
+    bangumi: Bangumi,
+    options: CardMetaOptions,
+    badge: impl Fn() -> Option<(String, ui::BadgeTone)> + 'static,
+    on_press: impl Fn() + 'static,
+) -> impl IntoElement {
+    let title = bangumi.title.clone();
+    let cover = poster_cover_badged(bangumi.cover_url.as_deref(), badge);
+    let kind = bangumi.kind;
+    let updated = bangumi.updated_at.as_deref().map(updated_label);
+    let day = if kind == BangumiKind::Movie || options.hide_day {
+        None
+    } else {
+        bangumi.broadcast_day.map(|day| day.label())
+    };
     let detail = [Some(kind.label()), day, updated.as_deref()]
         .into_iter()
         .flatten()
@@ -48,7 +65,7 @@ pub fn bangumi_card_marked(
         .join(" · ");
 
     nsh_base::button()
-        .w(px(tokens::card_width()))
+        .w_full()
         .flex_col()
         .items_stretch()
         .gap_2()
@@ -57,6 +74,9 @@ pub fn bangumi_card_marked(
         .accessibility_label(title.clone())
         .on_press(on_press)
         .focus_visible(ui::focus_ring)
+        .transition()
+        .duration(tokens::motion_fast())
+        .ease_out()
         .hover(|style| style.bg(move || theme().accent))
         .active(|style| style.opacity(0.85))
         .child(cover)
@@ -64,7 +84,7 @@ pub fn bangumi_card_marked(
             text(title)
                 .text_sm()
                 .font_weight(FontWeight::MEDIUM)
-                .truncate()
+                .number_of_lines(2)
                 .text_color(move || theme().foreground),
         )
         .child(
@@ -75,20 +95,51 @@ pub fn bangumi_card_marked(
         )
 }
 
-/// Timestamps arrive as `2026-11-21T18:08:27.109`; a card shows the month and day.
-fn updated_label(timestamp: &str) -> String {
-    let date = timestamp.get(..10).unwrap_or(timestamp);
-    match date.get(5..) {
-        Some(month_day) if date.len() == 10 => format!("更新 {month_day}"),
-        _ => format!("更新 {date}"),
-    }
+/// A poster cover with an optional reactive corner badge aligned to `radius-badge`.
+pub fn poster_cover_badged(
+    cover_url: Option<&str>,
+    badge: impl Fn() -> Option<(String, ui::BadgeTone)> + 'static,
+) -> impl IntoElement {
+    view()
+        .relative()
+        .w_full()
+        .child(poster_cover(cover_url))
+        .child(dynamic(move || match badge() {
+            Some((label, tone)) => view()
+                .absolute()
+                .top_2()
+                .right_2()
+                .rounded(tokens::radius_badge())
+                .bg(move || theme().background)
+                .child(ui::badge(label, tone))
+                .into_element(),
+            None => view().into_element(),
+        }))
+}
+
+/// A fluid skeleton placeholder matching [`bangumi_card`] inside [`poster_grid`].
+pub fn skeleton_card() -> impl IntoElement {
+    view()
+        .w_full()
+        .flex_col()
+        .gap_2()
+        .p_2()
+        .child(
+            view()
+                .w_full()
+                .aspect_ratio(tokens::card_width() / tokens::cover_height())
+                .rounded(tokens::radius())
+                .bg(move || theme().muted),
+        )
+        .child(ui::skeleton())
+        .child(ui::skeleton())
 }
 
 /// The poster: a lightweight WebP thumbnail when available, a quiet bordered block otherwise.
 pub fn poster_cover(cover_url: Option<&str>) -> impl IntoElement {
     let frame = view()
         .w_full()
-        .h(px(tokens::cover_height()))
+        .aspect_ratio(tokens::card_width() / tokens::cover_height())
         .rounded(tokens::radius())
         .overflow_hidden()
         .border_1()
@@ -101,7 +152,7 @@ pub fn poster_cover(cover_url: Option<&str>) -> impl IntoElement {
             image(thumbnail_url(url))
                 .size_full()
                 .object_fit(ResizeMode::Cover)
-                .fade_duration(120.0),
+                .fade_duration(tokens::motion_base()),
         ),
         None => frame.child(
             ui::icon(ui::IconName::List)

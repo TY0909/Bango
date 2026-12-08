@@ -128,3 +128,35 @@ pub fn decode(json: &str) -> Result<Settings, serde_json::Error> {
     }
     Ok(document.settings)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn converts_appearance_and_upload_limit_keys() {
+        assert_eq!(AppearanceMode::from_key("dark"), Some(AppearanceMode::Dark));
+        assert_eq!(AppearanceMode::from_key("other"), None);
+
+        assert_eq!(upload_limit_key(None), "unlimited");
+        assert_eq!(upload_limit_key(Some(0)), "unlimited");
+        assert_eq!(upload_limit_key(Some(1024)), "1024");
+        assert_eq!(upload_limit_from_key("unlimited"), None);
+        assert_eq!(upload_limit_from_key("0"), None);
+        assert_eq!(upload_limit_from_key("512"), Some(512));
+        assert_eq!(upload_limit_bps(Some(512)), Some(512 * 1024));
+        assert_eq!(upload_limit_bps(None), None);
+    }
+
+    #[test]
+    fn roundtrips_and_rejects_future_versions() {
+        let settings = Settings {
+            appearance: AppearanceMode::Dark,
+            download_dir: Some(PathBuf::from("/tmp/videos")),
+            upload_limit_kbps: Some(2048),
+        };
+        let json = encode(&settings).expect("encodes");
+        assert_eq!(decode(&json).expect("decodes"), settings);
+        assert!(decode(r#"{"version":42,"appearance":"light"}"#).is_err());
+    }
+}

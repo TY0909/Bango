@@ -8,7 +8,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    download::safe_folder_name,
+    download::subscription_folder_name,
     model::{BangumiId, SubgroupId},
 };
 
@@ -83,11 +83,7 @@ impl Subscription {
     /// The folder this subscription's downloads go into, under the app's
     /// download directory.
     pub fn folder_name(&self) -> String {
-        format!(
-            "{} - {}",
-            safe_folder_name(&self.bangumi_title),
-            safe_folder_name(&self.group_name)
-        )
+        subscription_folder_name(&self.bangumi_title, &self.group_name)
     }
 }
 
@@ -244,4 +240,68 @@ pub fn decode(json: &str) -> Result<Subscriptions, serde_json::Error> {
     Ok(Subscriptions {
         entries: document.subscriptions,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn matches_include_and_exclude_rules_case_insensitively() {
+        assert!(matches_rules("[ANi] Title - 01 [1080p][CHS]", "", ""));
+        assert!(matches_rules(
+            "[ANi] Title - 01 [1080p][CHS]",
+            "1080p, chs",
+            "720p; cht"
+        ));
+        assert!(!matches_rules(
+            "[ANi] Title - 01 [1080p][CHS]",
+            "1080p 繁中",
+            ""
+        ));
+        assert!(!matches_rules(
+            "[ANi] Title - 01 [1080p][CHT]",
+            "1080p",
+            "cht"
+        ));
+    }
+
+    #[test]
+    fn manages_collection_and_versioned_serialization() {
+        let mut set = Subscriptions::new();
+        let sub = Subscription::new(
+            BangumiId::new(10),
+            "作品",
+            None,
+            SubgroupId::new(20),
+            "字幕组",
+        );
+        assert!(set.add(sub.clone()));
+        assert!(!set.add(sub));
+        assert!(set.update_auto(
+            BangumiId::new(10),
+            SubgroupId::new(20),
+            true,
+            "1080p".to_owned(),
+            "720p".to_owned(),
+        ));
+        assert!(set.set_auto_since(
+            BangumiId::new(10),
+            SubgroupId::new(20),
+            Some("2026-10-01".to_owned()),
+        ));
+        let found = set
+            .get(BangumiId::new(10), SubgroupId::new(20))
+            .expect("exists");
+        assert!(found.wants("[Group] 作品 - 01 [1080p]"));
+        assert!(!found.wants("[Group] 作品 - 01 [720p]"));
+        assert_eq!(found.folder_name(), "作品 - 字幕组");
+
+        let json = encode(&set).expect("encodes");
+        assert_eq!(decode(&json).expect("decodes"), set);
+        assert!(decode(r#"{"version":99,"subscriptions":[]}"#).is_err());
+
+        assert!(set.remove(BangumiId::new(10), SubgroupId::new(20)));
+        assert!(set.is_empty());
+    }
 }

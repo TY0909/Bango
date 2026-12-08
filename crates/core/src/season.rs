@@ -141,3 +141,29 @@ impl Season {
         format!("{} {}", self.year, self.name.short_label())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn maps_months_and_short_labels() {
+        assert_eq!(SeasonName::of_month(1), Some(SeasonName::Winter));
+        assert_eq!(SeasonName::of_month(5), Some(SeasonName::Spring));
+        assert_eq!(SeasonName::of_month(8), Some(SeasonName::Summer));
+        assert_eq!(SeasonName::of_month(11), Some(SeasonName::Autumn));
+        assert_eq!(SeasonName::of_month(13), None);
+
+        assert_eq!(SeasonName::from_short_label("秋"), Some(SeasonName::Autumn));
+        assert_eq!(SeasonName::from_short_label("未知"), None);
+    }
+
+    #[test]
+    fn steps_across_year_boundary_and_formats_label() {
+        let winter = Season::from_year_month(2026, 2).expect("valid month");
+        assert_eq!(winter.label(), "2026 冬");
+        let prev = winter.previous();
+        assert_eq!(prev, Season::new(2025, SeasonName::Autumn));
+        assert_eq!(prev.label(), "2025 秋");
+    }
+}

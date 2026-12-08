@@ -95,23 +95,26 @@ screens ──▶ shell ──▶ ui ──▶ nsh_base ──▶ nsh-core
 
 ## 搜索
 
-- 搜索是**推入的页面**(key `search`),`AppState` 只存 query 与当前页号;
-  关掉页面即清空 query,不保留结果。结果页顶部复用首页的搜索框;番剧卡片按
-  `bangumiId` 去重后逐个拉详情,资源行与番剧卡片都用带 key 的 `each` 更新。
+- 搜索是**推入的页面**(Route::Search),`AppState` 只存 query 与当前本地页号;
+  关掉页面即清空 query,不保留结果。结果页顶部复用共享二级页顶栏加搜索框;第 1 页
+  返回后先按发现顺序占位渲染番剧卡片再并发补全详情(失败降级为无封面卡片,不丢弃、
+  不抖动),后续页按批并发拉取并在第 2 页起出错时保留已载入结果同时提示部分失败与重试。
 - 请求用 `no-cache`:上游数据源缓存曾经把一次搜索的结果返回给另一个关键词,
   这是旧项目踩过、这次实测复现过的坑。
-- 分页是服务端页:`hasMore` 恒为 false、`total` 是累计值,所以"还有下一页"
-  用 `本页条数 == 100` 判断。
+- 资源合并与去重在 `bango-core::search` 完成(按磁力哈希或标题+时间去重),
+  本地每页 50 条分页。
 
 ## 导航
 
-- 只有一个顶层页面(新番)。订阅、搜索、详情和按订阅的已下载页是**覆盖整窗的
-  二级页**,按打开的先后在 `nav_stack` 里堆叠:`on_dismiss` 弹回上一页;每页有
-  固定头部,详情页提供"返回上一页"和"回到主页"两个动作,其余页面只有返回。
+- 只有一个顶层页面(新番)。订阅、搜索、详情、按订阅的已下载页与开发态设计系统页
+  作为 `Route` 枚举按打开先后保存在 `AppState.routes` 栈中,由 `nav_stack` 动态
+  渲染:`on_dismiss` 按路由弹出,从搜索/已下载进入详情再返回时会回到原页面;详情页
+  提供"返回上一页"和"回到主页"两个动作,其余二级页只有返回。
 - 顶栏只在首页出现;二级页隐藏顶栏,避免把顶层导航带进下钻流程。
 - 页面的局部状态(详情页的字幕组筛选)由页面自己持有,离开页面即释放,
   不进 `AppState`。
-- 设计系统页没有入口:开发构建用 `Cmd/Ctrl+Shift+D` 打开,release 不注册。
+- 设计系统页没有入口:开发构建用 `Cmd/Ctrl+Shift+D` 打开,演示状态由页面自己持有,
+  release 构建完全隔离(`#[cfg(debug_assertions)]`)。
 - 剪贴板写入是异步答案(0.8 的 `Answer<ClipboardWrite>`):成功与失败分别
   用 toast 报告,不假设一定成功。
 
@@ -139,8 +142,10 @@ screens ──▶ shell ──▶ ui ──▶ nsh_base ──▶ nsh-core
 - librqbit 跑在**自己的线程 + 自己的 tokio runtime** 上,不与 NSH 引擎共享;
   界面不跨线程读它。
 - 引擎把 `Snapshot`(任务列表 + 提示语 + 启动错误)发布在一个 `Mutex` 里,
-  UI 用 700ms 的定时器轮询,变更时写入 signal。这样引擎线程从不碰 NSH 的
-  signal(`!Send`),也不需要 unsafe。
+  UI 仅在引擎已启动时开启 500ms 定时器轮询,变更时写入 signal(引擎未启动时零轮询),
+  并在点击下载时先写入本地乐观 `Fetching` 状态;已完成记录的磁盘路径校验在后台
+  `blocking` 线程完成并缓存,不在 UI 线程做同步 `stat`。这样引擎线程从不碰 NSH
+  的 signal(`!Send`),也不需要 unsafe。
 - 首次下载时懒启动,不下载就不绑定端口;`cancel` 对"还在取元信息"的任务
   也生效(取消集合,加完后立刻删除)。
 - 目录:默认下载目录是 `~/Videos`;详情页的下载进入
@@ -201,10 +206,9 @@ DISPLAY=:99 import -window root /tmp/shot.png
 
 | 层 | 命令 | 内容 |
 |---|---|---|
-| 领域规则 | `cargo test -p bango-core` | 季度、解析、命名、排序 |
-| 界面行为 | `nsh test` | `App.test.tsx`:像用户一样按压、输入,断言屏幕文本 |
-| 页面 + 桩网络 | `cargo test -p app` | `tests/home.rs`:真实引擎与布局,`StubNetwork` 应答 |
-| 真实网络 | `cargo test -p app --test home -- --ignored` | `UreqNetwork` 请求数据源真实接口(默认跳过) |
+| 领域规则 | `cargo test -p bango-core` | 季度、解析、命名、排序、API 映射、订阅与设置编解码 |
+| 界面与桩网络 | `cargo test -p app` | `tests/{flows,settings,subscriptions}.rs`:真实引擎与布局,`StubNetwork` 应答 |
+| 真实网络 / 下载 | `cargo test -p app --test downloads -- --ignored` | 真实 session 与网络测试(默认跳过) |
 | 真实平台 | `nsh test --target linux` | 焦点、键盘、滚动等平台行为 |
 | 静态检查 | `nsh check` | Rust crate + TSX 测试的类型检查 |
 

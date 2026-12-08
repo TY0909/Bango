@@ -1,6 +1,7 @@
 //! The app's screens, one file per page.
 
 pub mod detail;
+#[cfg(debug_assertions)]
 pub mod gallery;
 pub mod home;
 pub mod search;
@@ -25,7 +26,19 @@ pub fn secondary_header(
     on_back: impl Fn() + 'static,
     on_home: Option<Box<dyn Fn()>>,
 ) -> impl IntoElement {
+    secondary_header_with_center(state, on_back, on_home, None)
+}
+
+/// The pinned header of a secondary page with an optional centered slot
+/// (such as the search box on the search results page).
+pub fn secondary_header_with_center(
+    state: AppState,
+    on_back: impl Fn() + 'static,
+    on_home: Option<Box<dyn Fn()>>,
+    center: Option<AnyElement>,
+) -> impl IntoElement {
     let mut left = view()
+        .flex_1()
         .flex_row()
         .items_center()
         .gap_2()
@@ -33,16 +46,25 @@ pub fn secondary_header(
     if let Some(home) = on_home {
         left = left.child(ui::icon_button(ui::IconName::Home, "回到主页").on_press(home));
     }
-    let row = view()
+    let mut row = view()
         .w_full()
         .min_h(px(tokens::topbar_min()))
         .px_4()
         .py_2()
         .flex_row()
         .items_center()
-        .justify_between()
-        .gap_2()
-        .child(left)
-        .child(downloads_trigger(state));
+        .gap_3()
+        .child(left);
+    if let Some(center) = center {
+        row = row.child(center);
+    }
+    row = row.child(
+        view()
+            .flex_1()
+            .flex_row()
+            .items_center()
+            .justify_end()
+            .child(downloads_trigger(state)),
+    );
     view().w_full().flex_col().child(row).child(ui::separator())
 }

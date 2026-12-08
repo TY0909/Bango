@@ -121,6 +121,8 @@ fn can_remove_the_subscriptions_folder_with_it() {
         .expect("the cancellation is confirmed");
     app.wait_for("还没有订阅")
         .expect("the page says it is empty");
+    app.wait_for("已删除对应的下载文件夹")
+        .expect("the folder deletion toast shows");
     assert!(!folder.exists(), "the folder was removed");
     let _ = std::fs::remove_dir_all(&base);
 }

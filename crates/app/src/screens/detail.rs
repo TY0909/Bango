@@ -1,7 +1,9 @@
 //! One bangumi's page: what it is, the groups releasing it and their
 //! episodes.
 
-use bango_core::{ApiError, Bangumi, BangumiId, Episode, SubgroupId, Subscription};
+use bango_core::{
+    ApiError, Bangumi, BangumiId, Episode, SubgroupId, download::subscription_folder_name,
+};
 use nsh_base::theme;
 use nsh_core::element::{FontWeight, ResizeMode};
 use nsh_core::geometry::px;
@@ -27,7 +29,7 @@ pub fn page(state: AppState, id: BangumiId) -> impl IntoElement {
     );
     // The selected subtitle group: pre-selected from a subscription card if
     // any, otherwise the first group until the user picks another.
-    let group = signal(state.detail_initial_group());
+    let group = signal(state.detail_initial_group(id));
     let episodes = resource(
         move || {
             let bangumi = detail.get()?;
@@ -43,7 +45,7 @@ pub fn page(state: AppState, id: BangumiId) -> impl IntoElement {
         .flex_col()
         .child(super::secondary_header(
             state,
-            move || state.close_detail(),
+            move || state.close_detail(id),
             Some(Box::new(move || state.go_home())),
         ))
         .child(
@@ -72,39 +74,21 @@ pub fn page(state: AppState, id: BangumiId) -> impl IntoElement {
                                 )
                             },
                         ))
-                        .child(when(
-                            move || detail.get().is_some(),
-                            move || {
-                                let bangumi = detail.get().unwrap_or_else(empty_bangumi);
-                                overview(bangumi.clone())
-                            },
-                        ))
-                        .child(when(
-                            move || detail.get().is_some(),
-                            move || {
-                                let bangumi = detail.get().unwrap_or_else(empty_bangumi);
-                                episodes_section(state, bangumi, group, episodes)
-                            },
-                        )),
+                        .child(dynamic(move || {
+                            let Some(bangumi) = detail.get() else {
+                                return view().into_element();
+                            };
+                            view()
+                                .w_full()
+                                .flex_col()
+                                .gap_6()
+                                .child(overview(bangumi.clone()))
+                                .child(episodes_section(state, bangumi, group, episodes))
+                                .into_element()
+                        })),
                 ),
             ),
         )
-}
-
-/// What a page about nothing shows while its data is missing.
-fn empty_bangumi() -> Bangumi {
-    Bangumi {
-        id: BangumiId::new(0),
-        title: String::new(),
-        kind: bango_core::BangumiKind::Tv,
-        cover_url: None,
-        broadcast_day: None,
-        start_date: None,
-        updated_at: None,
-        description: None,
-        seasons: Vec::new(),
-        groups: Vec::new(),
-    }
 }
 
 /// The poster and the synopsis.
@@ -166,7 +150,7 @@ fn overview(bangumi: Bangumi) -> impl IntoElement {
                             image(url)
                                 .size_full()
                                 .object_fit(ResizeMode::Cover)
-                                .fade_duration(120.0),
+                                .fade_duration(tokens::motion_base()),
                         )
                     },
                 ),
@@ -294,15 +278,12 @@ fn episodes_section(
                 move || {
                     let groups = bangumi.groups.clone();
                     let title = bangumi.title.clone();
-                    let cover = bangumi.cover_url.clone();
-                    let bangumi_id = bangumi.id;
                     view().w_full().flex_col().gap_1().child(each(
                         move || episodes.get().unwrap_or_default(),
                         episode_key,
                         move |episode, _| {
                             let groups = groups.clone();
                             let title = title.clone();
-                            let cover = cover.clone();
                             let folder = move || {
                                 let Some(selected) = group.get().or(first) else {
                                     return state.download_dir();
@@ -312,14 +293,9 @@ fn episodes_section(
                                     .find(|group| group.id == selected)
                                     .map(|group| group.name.clone())
                                     .unwrap_or_default();
-                                let subscription = Subscription::new(
-                                    bangumi_id,
-                                    title.clone(),
-                                    cover.clone(),
-                                    selected,
-                                    name,
-                                );
-                                state.subscription_folder(&subscription)
+                                state
+                                    .download_dir()
+                                    .join(subscription_folder_name(&title, &name))
                             };
                             episode_row_in(state, episode.get_untracked(), folder)
                         },

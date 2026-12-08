@@ -6,7 +6,12 @@ use nsh_core::element::FontWeight;
 use nsh_core::geometry::px;
 use nsh_core::prelude::*;
 
-use crate::{components::bangumi_card::poster_cover, shell::AppState, ui, ui::tokens};
+use crate::{
+    components::bangumi_card::{poster_cover_badged, poster_grid},
+    shell::AppState,
+    ui,
+    ui::tokens,
+};
 
 /// Every subscription, oldest first.
 pub fn page(state: AppState) -> impl IntoElement {
@@ -32,37 +37,24 @@ pub fn page(state: AppState) -> impl IntoElement {
                                 ui::empty_state(
                                     ui::IconName::List,
                                     "还没有订阅",
-                                    "在番剧详情页选择字幕组订阅后,会出现在这里。",
+                                    "在番剧详情页选择字幕组订阅后，会出现在这里。",
                                 )
                             },
                         ))
                         .child(when(
                             move || !state.subscriptions().is_empty(),
                             move || {
-                                view()
-                                    .w_full()
-                                    .flex_row()
-                                    .flex_wrap()
-                                    .gap_x_5()
-                                    .gap_y_6()
-                                    .child(each(
-                                        move || {
-                                            state
-                                                .subscriptions()
-                                                .iter()
-                                                .cloned()
-                                                .collect::<Vec<_>>()
-                                        },
-                                        |subscription: &Subscription| {
-                                            (
-                                                subscription.bangumi_id.get(),
-                                                subscription.group_id.get(),
-                                            )
-                                        },
-                                        move |subscription, _| {
-                                            card(state, subscription.get_untracked())
-                                        },
-                                    ))
+                                poster_grid().child(each(
+                                    move || {
+                                        state.subscriptions().iter().cloned().collect::<Vec<_>>()
+                                    },
+                                    |subscription: &Subscription| {
+                                        (subscription.bangumi_id.get(), subscription.group_id.get())
+                                    },
+                                    move |subscription, _| {
+                                        card(state, subscription.get_untracked())
+                                    },
+                                ))
                             },
                         )),
                 ),
@@ -91,31 +83,17 @@ fn card(state: AppState, subscription: Subscription) -> impl IntoElement {
     let auto_badge = subscription.clone();
     let menu_label = format!("{} 更多操作", subscription.bangumi_title);
 
-    let cover = view()
-        .relative()
-        .w_full()
-        .child(poster_cover(subscription.cover_url.as_deref()))
-        .child(dynamic(move || {
-            let count = state.new_episode_count(&new_badge);
-            if count == 0 {
-                return view().into_element();
-            }
-            view()
-                .absolute()
-                .top_2()
-                .right_2()
-                .rounded(tokens::radius())
-                .bg(move || theme().background)
-                .child(ui::badge(format!("{count} 新"), ui::BadgeTone::Success))
-                .into_element()
-        }));
+    let cover = poster_cover_badged(subscription.cover_url.as_deref(), move || {
+        let count = state.new_episode_count(&new_badge);
+        (count > 0).then(|| (format!("{count} 新"), ui::BadgeTone::Success))
+    });
 
     let body = nsh_base::button()
         .w_full()
         .flex_col()
         .items_stretch()
         .gap_2()
-        .rounded(tokens::radius())
+        .rounded(tokens::radius_card())
         .accessibility_label(format!("{} 已下载剧集", subscription.bangumi_title))
         .focus_visible(ui::focus_ring)
         .on_press(move || state.open_subscription_downloads(&downloaded))
@@ -124,7 +102,7 @@ fn card(state: AppState, subscription: Subscription) -> impl IntoElement {
             text(subscription.bangumi_title.clone())
                 .text_sm()
                 .font_weight(FontWeight::MEDIUM)
-                .truncate()
+                .number_of_lines(2)
                 .text_color(move || theme().foreground),
         );
 
@@ -144,12 +122,15 @@ fn card(state: AppState, subscription: Subscription) -> impl IntoElement {
 
     view()
         .key(key)
-        .w(px(tokens::card_width()))
+        .w_full()
         .flex_col()
         .items_stretch()
         .gap_1p5()
         .p_2()
         .rounded(tokens::radius_card())
+        .transition_colors()
+        .duration(tokens::motion_fast())
+        .ease_out()
         .hover(|style| style.bg(move || theme().accent))
         .child(body)
         .child(
