@@ -8,7 +8,7 @@ use std::{
 
 use bango_core::{
     download::{is_video_file, natural_name_cmp},
-    release::parse_release,
+    release::{compare_episode_names, parse_release},
 };
 
 /// Parsed episode labels (e.g. `"第 09 话"`) for video files already on disk
@@ -36,7 +36,8 @@ pub struct DownloadedEntry {
 }
 
 /// The videos under `folder` (directly or in its release folders), each
-/// release folder without a video standing for itself, in natural order.
+/// release folder without a video standing for itself, sorted in ascending
+/// episode order.
 pub fn downloaded_entries(folder: &Path) -> Vec<DownloadedEntry> {
     let Ok(entries) = std::fs::read_dir(folder) else {
         return Vec::new();
@@ -65,8 +66,9 @@ pub fn downloaded_entries(folder: &Path) -> Vec<DownloadedEntry> {
         let mut inside = Vec::new();
         collect_videos(&dir, &mut inside);
         if inside.is_empty() {
+            let name = file_name(&dir);
             result.push(DownloadedEntry {
-                name: file_name(&dir),
+                name,
                 path: dir.clone(),
                 folder: dir,
                 is_video: false,
@@ -80,12 +82,14 @@ pub fn downloaded_entries(folder: &Path) -> Vec<DownloadedEntry> {
                 .map(|video| video_entry(video, dir.clone())),
         );
     }
+    result.sort_by(|a, b| compare_episode_names(&a.name, &b.name));
     result
 }
 
 fn video_entry(path: PathBuf, folder: PathBuf) -> DownloadedEntry {
+    let name = file_name(&path);
     DownloadedEntry {
-        name: file_name(&path),
+        name,
         path,
         folder,
         is_video: true,

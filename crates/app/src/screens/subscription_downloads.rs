@@ -1,10 +1,12 @@
-//! The downloaded episodes of one subscription: the videos under its
-//! download folder, each one press from playing.
+//! The downloaded episodes of one subscription: large poster on the left,
+//! minimal title header and fluid ascending episode grid on the right.
 
-use std::path::PathBuf;
-
+use bango_core::{
+    Subscription,
+    release::{display_episode_title, parse_release},
+};
 use nsh_base::theme;
-use nsh_core::element::FontWeight;
+use nsh_core::element::{FontWeight, ResizeMode};
 use nsh_core::geometry::px;
 use nsh_core::prelude::*;
 
@@ -18,168 +20,203 @@ use crate::{
 /// The downloaded releases of one subscription, under its download folder.
 pub fn page(state: AppState) -> impl IntoElement {
     let subscription = state.subscription_downloads();
-    let detail_target = subscription
-        .as_ref()
-        .map(|item| (item.bangumi_id, item.group_id));
-    let heading = subscription
-        .as_ref()
-        .map(|item| (item.bangumi_title.clone(), item.group_name.clone()));
     let folder = subscription
         .as_ref()
-        .map(|subscription| state.subscription_folder(subscription));
-    let has_folder = folder.is_some();
-    let open = folder.clone();
-    let listing = folder.clone();
+        .map(|item| state.subscription_folder(item));
     let refresh = signal(0_u32);
+
+    let entries_memo = computed(move || {
+        refresh.get();
+        folder
+            .as_deref()
+            .map(downloaded_entries)
+            .unwrap_or_default()
+    });
+
     view()
         .size_full()
         .flex_col()
-        .child(super::secondary_header(
+        .child(super::secondary_header_with_trailing(
             state,
             move || state.close_subscription_downloads(),
             None,
+            ui::icon_button(ui::IconName::Refresh, "刷新剧集")
+                .tooltip("刷新剧集")
+                .on_press(move || refresh.update(|count| *count += 1))
+                .into_element(),
         ))
-        .child(
-            scroll().flex_1().w_full().child(
-                view().w_full().items_center().p_6().child(
-                    view()
-                        .w_full()
-                        .max_w(px(tokens::grid_max()))
-                        .flex_col()
-                        .gap_4()
-                        .child(
-                            view()
-                                .w_full()
-                                .flex_row()
-                                .items_center()
-                                .justify_between()
-                                .gap_4()
-                                .child(view().flex_1().flex_col().gap_1().when_some(
-                                    heading,
-                                    |column, (title, group)| {
-                                        column
-                                            .child(
-                                                text(title)
-                                                    .text_lg()
-                                                    .font_weight(FontWeight::SEMIBOLD)
-                                                    .truncate()
-                                                    .text_color(move || theme().foreground),
-                                            )
-                                            .child(
-                                                text(group)
-                                                    .text_xs()
-                                                    .truncate()
-                                                    .text_color(move || theme().muted_foreground),
-                                            )
-                                    },
-                                ))
-                                .child(
-                                    view()
-                                        .flex_row()
-                                        .items_center()
-                                        .gap_2()
-                                        .flex_shrink(0.0)
-                                        .when_some(detail_target, |row, (bangumi_id, group_id)| {
-                                            row.child(
-                                                ui::button("查看详情")
-                                                    .variant(ui::ButtonVariant::Outline)
-                                                    .size(ui::ButtonSize::Sm)
-                                                    .on_press(move || {
-                                                        state
-                                                            .open_detail_group(bangumi_id, group_id)
-                                                    }),
-                                            )
-                                        })
-                                        .child(
-                                            ui::button("刷新")
-                                                .variant(ui::ButtonVariant::Outline)
-                                                .size(ui::ButtonSize::Sm)
-                                                .on_press(move || {
-                                                    refresh.update(|count| *count += 1)
-                                                }),
-                                        )
-                                        .when(has_folder, |row| {
-                                            let folder = open.clone().unwrap_or_default();
-                                            row.child(
-                                                ui::button("打开文件夹")
-                                                    .variant(ui::ButtonVariant::Outline)
-                                                    .size(ui::ButtonSize::Sm)
-                                                    .on_press(move || {
-                                                        open_entry(state, folder.clone(), false)
-                                                    }),
-                                            )
-                                        }),
-                                ),
-                        )
-                        .child(dynamic(move || {
-                            refresh.get();
-                            let entries = listing
-                                .as_deref()
-                                .map(downloaded_entries)
-                                .unwrap_or_default();
-                            if entries.is_empty() {
-                                return ui::empty_state(
-                                    ui::IconName::Download,
-                                    "还没有已下载的剧集",
-                                    "从详情页下载的剧集会出现在这里。",
-                                )
-                                .into_element();
-                            }
-                            ui::card()
-                                .gap(1.0)
-                                .child(view().flex_col().gap_1().child(each(
-                                    move || entries.clone(),
-                                    |entry: &DownloadedEntry| entry.path.clone(),
-                                    move |entry, _| {
-                                        let entry = entry.get_untracked();
-                                        let open_target = entry.path.clone();
-                                        let is_video = entry.is_video;
-                                        let parent_folder = entry.folder.clone();
-                                        let icon = if is_video {
-                                            ui::IconName::Play
-                                        } else {
-                                            ui::IconName::Folder
-                                        };
-                                        let mut row = ui::list_item(entry.name)
-                                            .leading(ui::icon(icon).tone(ui::IconTone::Muted))
-                                            .key(entry.path.to_string_lossy().into_owned())
-                                            .on_press(move || {
-                                                open_entry(state, open_target.clone(), is_video)
-                                            });
-                                        if is_video {
-                                            row = row.trailing(
-                                                ui::icon_button(ui::IconName::Folder, "打开文件夹")
-                                                    .size(ui::ButtonSize::Sm)
-                                                    .tooltip("打开文件夹")
-                                                    .on_press(move || {
-                                                        open_entry(
-                                                            state,
-                                                            parent_folder.clone(),
-                                                            false,
-                                                        )
-                                                    }),
-                                            );
-                                        }
-                                        row
-                                    },
-                                )))
-                                .into_element()
-                        })),
+        .child(scroll().flex_1().w_full().child(
+            view().w_full().items_center().p_6().child(
+                view().w_full().max_w(px(tokens::grid_max())).when_some(
+                    subscription,
+                    move |container, sub| {
+                        container.child(two_column_body(state, &sub, entries_memo))
+                    },
                 ),
+            ),
+        ))
+}
+
+/// Balanced two-column layout: large poster on the left; clean title row and
+/// ascending episode grid occupying the remaining width on the right.
+fn two_column_body(
+    state: AppState,
+    subscription: &Subscription,
+    entries_memo: Memo<Vec<DownloadedEntry>>,
+) -> impl IntoElement {
+    view()
+        .w_full()
+        .flex_row()
+        .items_start()
+        .gap_6()
+        .child(cover_poster(subscription))
+        .child(
+            view()
+                .flex_1()
+                .min_w(px(0.0))
+                .flex_col()
+                .gap_5()
+                .child(right_header(state, subscription))
+                .child(episodes_grid(state, entries_memo)),
+        )
+}
+
+fn cover_poster(subscription: &Subscription) -> impl IntoElement {
+    let cover_url = subscription
+        .cover_url
+        .as_deref()
+        .map(bango_core::api::thumbnail_url);
+    let poster = view()
+        .w(px(tokens::detail_cover_width()))
+        .h(px(tokens::detail_cover_height()))
+        .flex_shrink(0.0)
+        .rounded(tokens::radius_card())
+        .border_1()
+        .border_color(move || theme().border)
+        .overflow_hidden()
+        .items_center()
+        .justify_center()
+        .bg(move || theme().muted)
+        .when_some(cover_url, |frame, url| {
+            frame.child(
+                image(url)
+                    .size_full()
+                    .object_fit(ResizeMode::Cover)
+                    .fade_duration(tokens::motion_base()),
+            )
+        });
+    if subscription.cover_url.is_none() {
+        poster.child(
+            ui::icon(ui::IconName::List)
+                .size(ui::IconSize::Md)
+                .tone(ui::IconTone::Muted),
+        )
+    } else {
+        poster
+    }
+}
+
+fn right_header(state: AppState, subscription: &Subscription) -> impl IntoElement {
+    let bangumi_id = subscription.bangumi_id;
+    let group_id = subscription.group_id;
+    let title = subscription.bangumi_title.clone();
+    let group_name = subscription.group_name.clone();
+
+    view()
+        .w_full()
+        .flex_row()
+        .items_start()
+        .justify_between()
+        .gap_4()
+        .child(
+            view()
+                .flex_1()
+                .min_w(px(0.0))
+                .flex_col()
+                .gap_2()
+                .child(
+                    text(title)
+                        .text_xl()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .truncate()
+                        .text_color(move || theme().foreground),
+                )
+                .child(
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .child(ui::badge(group_name, ui::BadgeTone::Outline)),
+                ),
+        )
+        .child(
+            view().flex_shrink(0.0).child(
+                ui::button("查看详情")
+                    .variant(ui::ButtonVariant::Outline)
+                    .size(ui::ButtonSize::Sm)
+                    .on_press(move || state.open_detail_group(bangumi_id, group_id)),
             ),
         )
 }
 
-/// Opens a video file or folder with the operating system's default handler.
-fn open_entry(state: AppState, path: PathBuf, is_video: bool) {
-    spawn(async move {
-        if open_path(path).await.is_err() {
-            let message = if is_video {
-                "无法播放这个视频文件"
-            } else {
-                "无法打开这个文件夹"
-            };
-            state.toasts().show(message);
+fn episodes_grid(state: AppState, entries_memo: Memo<Vec<DownloadedEntry>>) -> impl IntoElement {
+    let min_w = tokens::card_width() as u32;
+    dynamic(move || {
+        let entries = entries_memo.get();
+        if entries.is_empty() {
+            return ui::empty_state(
+                ui::IconName::Download,
+                "还没有已下载的剧集",
+                "从详情页下载或开启自动下载后，剧集会出现在这里。",
+            )
+            .into_element();
         }
-    });
+        view()
+            .w_full()
+            .grid()
+            .grid_template_columns(format!("repeat(auto-fill, minmax({min_w}px, 1fr))"))
+            .gap_3()
+            .child(each(
+                move || entries.clone(),
+                |entry: &DownloadedEntry| entry.path.clone(),
+                move |entry, _| episode_tile(state, entry.get_untracked()),
+            ))
+            .into_element()
+    })
+}
+
+fn episode_tile(state: AppState, entry: DownloadedEntry) -> impl IntoElement {
+    let is_video = entry.is_video;
+    let display_title = if is_video {
+        display_episode_title(&entry.name).0
+    } else {
+        entry.name.clone()
+    };
+    let subtitle = episode_tile_subtitle(&entry);
+    let icon = if is_video {
+        ui::IconName::Play
+    } else {
+        ui::IconName::Folder
+    };
+    let open_target = entry.path;
+
+    let mut tile = ui::list_item(display_title)
+        .leading(
+            ui::icon(icon)
+                .size(ui::IconSize::Sm)
+                .tone(ui::IconTone::Muted),
+        )
+        .framed(true)
+        .key(open_target.to_string_lossy().into_owned())
+        .on_press(move || state.open_local_path(open_target.clone(), is_video));
+    if !subtitle.is_empty() {
+        tile = tile.subtitle(subtitle);
+    }
+    tile
+}
+
+fn episode_tile_subtitle(entry: &DownloadedEntry) -> String {
+    if !entry.is_video {
+        return "文件夹".to_owned();
+    }
+    parse_release(&entry.name).tags().join(" · ")
 }

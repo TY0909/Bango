@@ -465,6 +465,24 @@ impl AppState {
         }
     }
 
+    /// Opens a local video or folder via the OS handler under the root owner
+    /// so UI rebuilds cannot cancel the launch task.
+    pub fn open_local_path(&self, path: std::path::PathBuf, is_video: bool) {
+        let state = *self;
+        self.root_owner.run(|| {
+            spawn(async move {
+                if open_path(path).await.is_err() {
+                    let message = if is_video {
+                        "无法播放这个视频文件"
+                    } else {
+                        "无法打开这个文件夹"
+                    };
+                    state.toasts().show(message);
+                }
+            });
+        });
+    }
+
     /// Writes the subscriptions document; `false` when it could not be kept.
     fn keep_subscriptions(&self, all: &Subscriptions) -> bool {
         subscription_store::encode(all)

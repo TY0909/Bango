@@ -399,6 +399,16 @@ fn rows() -> impl IntoElement {
                 ui::list_item("药屋少女的呢喃")
                     .subtitle("喵萌奶茶屋 · 更新至第 12 话")
                     .leading(ui::avatar("药")),
+            )
+            .child(
+                ui::list_item("第 01 话")
+                    .subtitle("1080p · 简日 · MKV")
+                    .leading(
+                        ui::icon(ui::IconName::Play)
+                            .size(ui::IconSize::Sm)
+                            .tone(ui::IconTone::Muted),
+                    )
+                    .framed(true),
             ),
     )
 }

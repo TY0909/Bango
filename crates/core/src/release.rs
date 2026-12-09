@@ -4,6 +4,31 @@
 //! Pure string rules with no external regex dependency so tests run in
 //! microseconds.
 
+use std::cmp::Ordering;
+
+use crate::download::natural_name_cmp;
+
+/// Returns `(display_title, has_parsed_episode)` for a local episode file or folder name.
+pub fn display_episode_title(name: &str) -> (String, bool) {
+    match parse_release(name).episode {
+        Some(ep) => (ep, true),
+        None => (name.to_owned(), false),
+    }
+}
+
+/// Orders downloaded episode names in ascending episode order (lowest episode
+/// first), putting numbered episodes before unnumbered extras.
+pub fn compare_episode_names(a: &str, b: &str) -> Ordering {
+    match (parse_release(a).episode, parse_release(b).episode) {
+        (Some(ep_a), Some(ep_b)) => {
+            natural_name_cmp(&ep_a, &ep_b).then_with(|| natural_name_cmp(a, b))
+        }
+        (Some(_), None) => Ordering::Less,
+        (None, Some(_)) => Ordering::Greater,
+        (None, None) => natural_name_cmp(a, b),
+    }
+}
+
 /// Canonical subtitle language classification extracted from a release title.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReleaseLanguage {
@@ -564,5 +589,34 @@ mod tests {
         // File size "2 GB" must not trigger Simplified GB token
         let size_gb = parse_release("[Group] Movie 1080p 2 GB HEVC MKV");
         assert_eq!(size_gb.language_kind, None);
+    }
+
+    #[test]
+    fn formats_display_titles_and_sorts_episodes_ascending() {
+        assert_eq!(
+            display_episode_title("[樱都] 葬送的芙莉莲 - 09 [1080p].mkv"),
+            ("第 09 话".to_owned(), true)
+        );
+        assert_eq!(
+            display_episode_title("Special Interview.mkv"),
+            ("Special Interview.mkv".to_owned(), false)
+        );
+
+        let mut names = vec![
+            "OVA 特典合集.mkv",
+            "[组] 番剧 - 10 [1080p].mkv",
+            "[组] 番剧 - 01 [1080p].mkv",
+            "[组] 番剧 - 02 [1080p].mkv",
+        ];
+        names.sort_by(|a, b| compare_episode_names(a, b));
+        assert_eq!(
+            names,
+            vec![
+                "[组] 番剧 - 01 [1080p].mkv",
+                "[组] 番剧 - 02 [1080p].mkv",
+                "[组] 番剧 - 10 [1080p].mkv",
+                "OVA 特典合集.mkv",
+            ]
+        );
     }
 }

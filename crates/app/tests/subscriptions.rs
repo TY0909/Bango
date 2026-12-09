@@ -443,3 +443,91 @@ fn checks_new_episodes_from_subscriptions_header() {
     app.wait_for("已是最新，暂无新剧集")
         .expect("second check reports up to date");
 }
+
+#[test]
+fn renders_downloaded_episodes_header_and_ascending_metadata() {
+    let base = std::env::temp_dir().join(format!(
+        "bango-downloaded-ui-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("a clock")
+            .as_nanos()
+    ));
+    let folder = base.join("葬送的芙莉莲 - 樱都字幕组");
+    std::fs::create_dir_all(&folder).expect("creates download folder");
+    std::fs::write(
+        folder.join("[樱都] 葬送的芙莉莲 - 10 [1080p][简日].mkv"),
+        b"ep10",
+    )
+    .unwrap();
+    std::fs::write(
+        folder.join("[樱都] 葬送的芙莉莲 - 01 [1080p][简日].mkv"),
+        b"ep1",
+    )
+    .unwrap();
+    std::fs::write(
+        folder.join("[樱都] 葬送的芙莉莲 - 02 [1080p][简日].mkv"),
+        b"ep2",
+    )
+    .unwrap();
+
+    let storage = MemoryStorage::new([
+        (
+            "settings".to_owned(),
+            format!(r#"{{"version":1,"download_dir":"{}"}}"#, base.display()),
+        ),
+        (
+            "subscriptions".to_owned(),
+            r#"{
+              "version": 1,
+              "subscriptions": [
+                {
+                  "bangumi_id": 4111,
+                  "bangumi_title": "葬送的芙莉莲",
+                  "group_id": 615,
+                  "group_name": "樱都字幕组",
+                  "auto_download_mode": "inherit"
+                }
+              ]
+            }"#
+            .to_owned(),
+        ),
+    ]);
+
+    let mut app = start(storage, routes());
+    app.wait_for("我的订阅").expect("home renders");
+    app.press("我的订阅").expect("subscriptions open");
+    app.press("role:button[葬送的芙莉莲 已下载剧集]")
+        .expect("opens downloaded episodes");
+
+    app.wait_for("查看详情").expect("detail link renders");
+    app.wait_for("樱都字幕组").expect("subtitle group renders");
+    app.wait_for("第 01 话").expect("ep 01 renders");
+    app.wait_for("第 02 话").expect("ep 02 renders");
+    app.wait_for("第 10 话").expect("ep 10 renders");
+    app.wait_for("1080p · 简日 · MKV")
+        .expect("clean release tags render as subtitle");
+    assert!(
+        app.screen().accessibility_state("打开文件夹").is_err(),
+        "open-folder action is removed from subscription downloads"
+    );
+    assert!(
+        app.screen()
+            .accessibility_state("播放最新 · 第 10 话")
+            .is_err(),
+        "play-latest CTA is removed from subscription downloads"
+    );
+    assert!(
+        app.screen().accessibility_state("已下载剧集").is_err(),
+        "redundant downloaded heading is removed"
+    );
+    assert!(
+        app.screen()
+            .accessibility_state("自动下载：简体 · 1080p")
+            .is_err(),
+        "auto-download info is omitted from downloaded episodes page"
+    );
+
+    let _ = std::fs::remove_dir_all(&base);
+}
