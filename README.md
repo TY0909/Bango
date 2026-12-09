@@ -4,7 +4,7 @@
   <p>轻量、开箱即用的跨平台追番与 BitTorrent 自动下载桌面应用</p>
 
   <p>
-    <img src="https://img.shields.io/badge/version-v0.1.1-orange?style=flat-square" alt="Version" />
+    <img src="https://img.shields.io/badge/version-v0.1.2-orange?style=flat-square" alt="Version" />
     <img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-555?style=flat-square" alt="Platform" />
     <img src="https://img.shields.io/badge/license-Apache--2.0-blue?style=flat-square" alt="License" />
   </p>
