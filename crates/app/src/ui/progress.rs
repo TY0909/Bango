@@ -91,53 +91,61 @@ impl IntoElement for Progress {
             }
         });
 
-        let indet_prop = indeterminate.clone();
-        let indet_style = indeterminate;
-        let tone_style = tone;
+        let label = self.label;
+        let mode = computed(move || {
+            let indet = indeterminate();
+            let t = tone();
+            let pulse = indet && !reduce_motion() && bright.get();
+            (indet, t, pulse)
+        });
 
-        nsh_base::progress()
-            .w_full()
-            .value(move || value().clamp(0.0, 100.0))
-            .indeterminate(move || indet_prop())
-            .accessibility_label(self.label)
-            .track_style(move |track| {
-                track
-                    .w_full()
-                    .h(px(tokens::progress_height()))
-                    .rounded_full()
-                    .overflow_hidden()
-                    .bg(theme().muted)
-            })
-            .indicator_style(move |indicator| {
-                let color = match tone_style() {
-                    ProgressTone::Primary => theme().primary,
-                    ProgressTone::Success => tokens::success(),
-                    ProgressTone::Danger => theme().destructive,
-                };
-                let styled = indicator
-                    .h_full()
-                    .rounded_full()
-                    .bg(color)
-                    .transition_all()
-                    .duration(if indet_style() {
-                        700.0
+        // `nsh_base::progress` evaluates `indicator_style` only on mount, so
+        // rebuild the bar only on discrete state transitions (indeterminate /
+        // tone / pulse), never on determinate percentage ticks.
+        dynamic(move || {
+            let (indet, t, pulse) = mode.get();
+            let value = value.clone();
+            let color = match t {
+                ProgressTone::Primary => theme().primary,
+                ProgressTone::Success => tokens::success(),
+                ProgressTone::Danger => theme().destructive,
+            };
+            let track_bg = theme().muted;
+            nsh_base::progress()
+                .w_full()
+                .value(move || value().clamp(0.0, 100.0))
+                .indeterminate(indet)
+                .accessibility_label(label.clone())
+                .track_style(move |track| {
+                    track
+                        .w_full()
+                        .h(px(tokens::progress_height()))
+                        .rounded_full()
+                        .overflow_hidden()
+                        .bg(track_bg)
+                })
+                .indicator_style(move |indicator| {
+                    let styled = indicator
+                        .h_full()
+                        .rounded_full()
+                        .bg(color)
+                        .transition_all()
+                        .duration(if indet { 700.0 } else { tokens::motion_base() })
+                        .ease_in_out();
+                    if indet {
+                        let alpha = if reduce_motion() {
+                            0.35
+                        } else if pulse {
+                            0.45
+                        } else {
+                            0.15
+                        };
+                        styled.w_full().opacity(alpha)
                     } else {
-                        tokens::motion_base()
-                    })
-                    .ease_in_out();
-                if indet_style() {
-                    let alpha = if reduce_motion() {
-                        0.35
-                    } else if bright.get() {
-                        0.45
-                    } else {
-                        0.15
-                    };
-                    styled.w_full().opacity(alpha)
-                } else {
-                    styled
-                }
-            })
-            .into_element()
+                        styled
+                    }
+                })
+        })
+        .into_element()
     }
 }

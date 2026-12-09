@@ -1,6 +1,6 @@
-//! The home page: the season in progress.
+//! The home page: the season in progress, organized by weekday starting on today.
 
-use bango_core::{ApiError, Bangumi, BangumiKind, Weekday};
+use bango_core::{ApiError, Bangumi, Weekday};
 use nsh_core::geometry::px;
 use nsh_core::prelude::*;
 
@@ -15,71 +15,13 @@ use crate::{
     ui::tokens,
 };
 
-/// The active weekday or kind filter on the home page.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum HomeFilter {
-    All,
-    Day(Weekday),
-    Movie,
-}
-
-impl HomeFilter {
-    const ALL_TABS: [(Self, &'static str); 9] = [
-        (Self::All, "全部"),
-        (Self::Day(Weekday::Mon), "周一"),
-        (Self::Day(Weekday::Tue), "周二"),
-        (Self::Day(Weekday::Wed), "周三"),
-        (Self::Day(Weekday::Thu), "周四"),
-        (Self::Day(Weekday::Fri), "周五"),
-        (Self::Day(Weekday::Sat), "周六"),
-        (Self::Day(Weekday::Sun), "周日"),
-        (Self::Movie, "剧场版"),
-    ];
-
-    fn key(self) -> &'static str {
-        match self {
-            Self::All => "all",
-            Self::Day(Weekday::Mon) => "mon",
-            Self::Day(Weekday::Tue) => "tue",
-            Self::Day(Weekday::Wed) => "wed",
-            Self::Day(Weekday::Thu) => "thu",
-            Self::Day(Weekday::Fri) => "fri",
-            Self::Day(Weekday::Sat) => "sat",
-            Self::Day(Weekday::Sun) => "sun",
-            Self::Movie => "movie",
-        }
-    }
-
-    fn from_key(key: &str) -> Self {
-        match key {
-            "mon" => Self::Day(Weekday::Mon),
-            "tue" => Self::Day(Weekday::Tue),
-            "wed" => Self::Day(Weekday::Wed),
-            "thu" => Self::Day(Weekday::Thu),
-            "fri" => Self::Day(Weekday::Fri),
-            "sat" => Self::Day(Weekday::Sat),
-            "sun" => Self::Day(Weekday::Sun),
-            "movie" => Self::Movie,
-            _ => Self::All,
-        }
-    }
-
-    fn matches(self, bangumi: &Bangumi) -> bool {
-        match self {
-            Self::All => true,
-            Self::Day(day) => bangumi.broadcast_day == Some(day),
-            Self::Movie => bangumi.kind == BangumiKind::Movie,
-        }
-    }
-}
-
 /// The season in progress, with its loading, error and empty states.
 pub fn page(state: AppState) -> impl IntoElement {
     let home = resource(
         || Some(()),
         |_, _| async move { data::catalog::home().await },
     );
-    let filter = signal(HomeFilter::All);
+    let active_day = signal(Weekday::today());
     scroll().size_full().w_full().child(
         view().w_full().items_center().p_6().child(
             view()
@@ -87,7 +29,7 @@ pub fn page(state: AppState) -> impl IntoElement {
                 .max_w(px(tokens::grid_max()))
                 .gap_6()
                 .flex_col()
-                .child(content(state, home, filter)),
+                .child(content(state, home, active_day)),
         ),
     )
 }
@@ -96,7 +38,7 @@ pub fn page(state: AppState) -> impl IntoElement {
 fn content(
     state: AppState,
     home: Resource<Vec<Bangumi>, ApiError>,
-    filter: Signal<HomeFilter>,
+    active_day: Signal<Weekday>,
 ) -> impl IntoElement {
     view()
         .flex_col()
@@ -131,43 +73,47 @@ fn content(
         .child(when(
             move || home.get().is_some_and(|items| !items.is_empty()),
             move || {
-                let tabs = HomeFilter::ALL_TABS
+                let tabs = Weekday::ALL
                     .iter()
-                    .map(|(item, label)| ui::tab(item.key(), *label))
+                    .map(|day| ui::tab(day.key(), day.short_label()))
                     .collect();
                 view()
                     .flex_col()
                     .gap_4()
                     .child(view().flex_row().child(ui::tabs(
                         tabs,
-                        move || SharedString::from(filter.get().key()),
-                        move |key| filter.set(HomeFilter::from_key(key)),
+                        move || SharedString::from(active_day.get().key()),
+                        move |key| {
+                            if let Some(day) = Weekday::from_key(key) {
+                                active_day.set(day);
+                            }
+                        },
                     )))
                     .child(dynamic(move || {
-                        let active = filter.get();
+                        let day = active_day.get();
                         let items = home
                             .get()
                             .unwrap_or_default()
                             .into_iter()
-                            .filter(|bangumi| active.matches(bangumi))
+                            .filter(|bangumi| bangumi.broadcast_day == Some(day))
                             .collect::<Vec<_>>();
                         if items.is_empty() {
-                            let (title, detail) = match active {
-                                HomeFilter::Movie => ("当前没有剧场版", "本季暂未收录剧场版作品。"),
-                                _ => ("这一天没有新番", "换一个日期，或查看全部本季新番。"),
-                            };
-                            return ui::empty_state(ui::IconName::List, title, detail)
-                                .into_element();
+                            return ui::empty_state(
+                                ui::IconName::List,
+                                "这一天没有新番",
+                                "换一个日期看看其他新番。",
+                            )
+                            .into_element();
                         }
-                        grid(state, items, matches!(active, HomeFilter::Day(_))).into_element()
+                        grid(state, items).into_element()
                     }))
             },
         ))
 }
 
 /// The poster cards, flowing evenly across the available width.
-fn grid(state: AppState, items: Vec<Bangumi>, hide_day: bool) -> impl IntoElement {
-    let options = CardMetaOptions { hide_day };
+fn grid(state: AppState, items: Vec<Bangumi>) -> impl IntoElement {
+    let options = CardMetaOptions { hide_day: true };
     poster_grid().children(items.into_iter().map(move |bangumi| {
         let id = bangumi.id;
         let preview = bangumi.clone();

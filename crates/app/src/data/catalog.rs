@@ -1,113 +1,188 @@
-//! Catalog API requests.
+//! Catalog API requests for Bangumi.tv metadata and AnimeGarden BT resources.
 //!
-//! The URLs and the wire shapes live in `bango-core`; this module performs
-//! the request with NSH's `fetch`, so it runs off the UI thread and follows
-//! the platform's network stack.
+//! URL builders, wire DTOs, and mappers live in `bango-core::api`; this module
+//! executes the HTTP requests through NSH's `fetch`.
 
-use bango_core::{ApiError, Bangumi, BangumiId, Episode, SubgroupId, api};
+use bango_core::{
+    ApiError, Bangumi, BangumiId, Episode, Subscription, api, merge_episodes,
+    model::UNGROUPED_SUBGROUP_ID,
+};
 use nsh_core::platform::HttpRequest;
 use nsh_core::prelude::*;
 
-/// Maximum pages fetched for one subgroup's episode list (5 × 100 = 500 releases).
-const MAX_EPISODE_PAGES: usize = 5;
+/// Number of bangumi subjects requested per Bangumi.tv search page.
+pub const SEARCH_PAGE_SIZE: usize = 20;
 
-/// The current season's listing.
-///
-/// Asks intermediate caches to revalidate: upstream caches have answered
-/// with a stale season before, and the listing changes all season long.
+fn bgm_get(url: String) -> HttpRequest {
+    let mut request = HttpRequest::from(url);
+    request
+        .headers
+        .push(("User-Agent".to_owned(), api::BGM_USER_AGENT.to_owned()));
+    request
+        .headers
+        .push(("Accept".to_owned(), "application/json".to_owned()));
+    request
+        .headers
+        .push(("Cache-Control".to_owned(), "no-cache".to_owned()));
+    request
+}
+
+fn bgm_post_json(url: String, body: String) -> HttpRequest {
+    let mut request = HttpRequest::post(url, body.into_bytes());
+    request
+        .headers
+        .push(("User-Agent".to_owned(), api::BGM_USER_AGENT.to_owned()));
+    request
+        .headers
+        .push(("Content-Type".to_owned(), "application/json".to_owned()));
+    request
+        .headers
+        .push(("Accept".to_owned(), "application/json".to_owned()));
+    request
+        .headers
+        .push(("Cache-Control".to_owned(), "no-cache".to_owned()));
+    request
+}
+
+fn garden_get(url: String) -> HttpRequest {
+    let mut request = HttpRequest::from(url);
+    request
+        .headers
+        .push(("Accept".to_owned(), "application/json".to_owned()));
+    request
+        .headers
+        .push(("Cache-Control".to_owned(), "no-cache".to_owned()));
+    request
+}
+
+async fn send_text(request: HttpRequest) -> Result<String, ApiError> {
+    let response = fetch(request).await.map_err(ApiError::Network)?;
+    if !response.ok() {
+        return Err(ApiError::Status(response.status()));
+    }
+    Ok(response.text())
+}
+
+/// Weekly broadcast listing (`GET /calendar`).
 pub async fn home() -> Result<Vec<Bangumi>, ApiError> {
-    let mut request = HttpRequest::from(api::home_url());
-    request
-        .headers
-        .push(("Cache-Control".to_owned(), "no-cache".to_owned()));
-    let response = fetch(request).await.map_err(ApiError::Network)?;
-    if !response.ok() {
-        return Err(ApiError::Status(response.status()));
-    }
-    api::parse_home(&response.text())
+    let text = send_text(bgm_get(api::calendar_url())).await?;
+    api::parse_calendar(&text)
 }
 
-/// One bangumi's detail: synopsis, seasons and subtitle groups.
+/// One bangumi subject's full metadata (`GET /v0/subjects/{id}`).
 pub async fn detail(id: BangumiId) -> Result<Bangumi, ApiError> {
-    let response = fetch(api::detail_url(id))
-        .await
-        .map_err(ApiError::Network)?;
-    if !response.ok() {
-        return Err(ApiError::Status(response.status()));
-    }
-    api::parse_detail(&response.text())
+    let text = send_text(bgm_get(api::detail_url(id))).await?;
+    api::parse_detail(&text)
 }
 
-/// How many release rows the search endpoint returns per page (its
-/// maximum).
-pub const SEARCH_PAGE_SIZE: usize = 100;
-
-/// Maximum number of pages the search JSON API serves (10 × 100 = 1,000 rows).
-pub const SEARCH_MAX_PAGES: usize = 10;
-
-/// One page of search results.
-///
-/// Sends `no-cache`: the upstream cache has answered a search with another
-/// query's or another page's results before.
-pub async fn search(query: &str, page: usize) -> Result<Vec<Episode>, ApiError> {
-    let mut request = HttpRequest::from(api::search_url(query, page, SEARCH_PAGE_SIZE));
-    request
-        .headers
-        .push(("Cache-Control".to_owned(), "no-cache".to_owned()));
-    let response = fetch(request).await.map_err(ApiError::Network)?;
-    if !response.ok() {
-        return Err(ApiError::Status(response.status()));
-    }
-    api::parse_episodes(&response.text())
-}
-
-/// Fetches a small batch of search pages concurrently, returning results in
-/// the exact order of `pages`.
-pub async fn search_pages_batch(
+/// One page of Bangumi.tv subject search (`POST /v0/search/subjects`).
+pub async fn search_bangumi(
     query: &str,
-    pages: &[usize],
-) -> Vec<Result<Vec<Episode>, ApiError>> {
-    let mut receivers = Vec::with_capacity(pages.len());
-    for &page in pages {
-        let query = query.to_owned();
-        let (tx, rx) = tokio::sync::oneshot::channel();
-        spawn(async move {
-            let _ = tx.send(search(&query, page).await);
-        });
-        receivers.push(rx);
-    }
-    let mut out = Vec::with_capacity(receivers.len());
-    for rx in receivers {
-        match rx.await {
-            Ok(result) => out.push(result),
-            Err(_) => out.push(Err(ApiError::Network("请求已取消".to_owned()))),
-        }
-    }
-    out
+    offset: usize,
+) -> Result<api::BangumiSearchPage, ApiError> {
+    let url = api::search_url(SEARCH_PAGE_SIZE, offset);
+    let body = api::search_request_body(query);
+    let text = send_text(bgm_post_json(url, body)).await?;
+    api::parse_search(&text)
 }
 
-/// A bangumi's episodes, all groups or one of them, following `hasMore`
-/// across pages up to [`MAX_EPISODE_PAGES`].
-pub async fn episodes(id: BangumiId, group: Option<SubgroupId>) -> Result<Vec<Episode>, ApiError> {
-    let mut all = Vec::new();
-    for page_number in 1..=MAX_EPISODE_PAGES {
-        let url = api::episodes_url(id, page_number, 100, group);
-        let mut request = HttpRequest::from(url);
-        request
-            .headers
-            .push(("Cache-Control".to_owned(), "no-cache".to_owned()));
-        let response = fetch(request).await.map_err(ApiError::Network)?;
-        if !response.ok() {
-            if all.is_empty() {
-                return Err(ApiError::Status(response.status()));
-            }
-            break;
-        }
-        let page = api::parse_episodes_page(&response.text())?;
-        all.extend(page.items);
-        if !page.has_more {
-            break;
+/// One page of AnimeGarden resources for a bangumi, recording whether a title
+/// search fallback was used for older subjects without a `subjectId` link.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BangumiResourcesPage {
+    /// Episodes returned on this page.
+    pub episodes: Vec<Episode>,
+    /// True when AnimeGarden reports no further pages exist.
+    pub complete: bool,
+    /// True when the page came from title-based search instead of `subjectId`.
+    pub used_title_fallback: bool,
+}
+
+fn collect_titles<'a>(title: &'a str, original_title: Option<&'a str>) -> Vec<&'a str> {
+    let mut titles = Vec::new();
+    let trimmed = title.trim();
+    if !trimmed.is_empty() {
+        titles.push(trimmed);
+    }
+    if let Some(orig) = original_title.map(str::trim).filter(|s| !s.is_empty()) {
+        titles.push(orig);
+    }
+    titles
+}
+
+/// Fetches one page of BT resources for a bangumi from AnimeGarden, falling
+/// back to title search on page 1 when `subject={id}` returns no matches.
+pub async fn bangumi_resources(
+    id: BangumiId,
+    title: &str,
+    original_title: Option<&str>,
+    page: usize,
+    force_title_fallback: bool,
+) -> Result<BangumiResourcesPage, ApiError> {
+    let titles = collect_titles(title, original_title);
+    if !force_title_fallback {
+        let url = api::subject_resources_url(id, None, page, api::GARDEN_PAGE_SIZE);
+        let text = send_text(garden_get(url)).await?;
+        let parsed = api::parse_resources_page(&text)?;
+        if !(page == 1 && parsed.items.is_empty() && !titles.is_empty()) {
+            return Ok(BangumiResourcesPage {
+                episodes: parsed.items,
+                complete: parsed.complete,
+                used_title_fallback: false,
+            });
         }
     }
-    Ok(all)
+
+    if titles.is_empty() {
+        return Ok(BangumiResourcesPage {
+            episodes: Vec::new(),
+            complete: true,
+            used_title_fallback: force_title_fallback,
+        });
+    }
+
+    let fallback_url = api::title_resources_url(&titles, None, page, api::GARDEN_PAGE_SIZE);
+    let text = send_text(garden_get(fallback_url)).await?;
+    let parsed = api::parse_resources_page(&text)?;
+    Ok(BangumiResourcesPage {
+        episodes: parsed.items,
+        complete: parsed.complete,
+        used_title_fallback: true,
+    })
+}
+
+/// Fetches recent releases for one subscribed `(bangumi, fansub)` pair, using
+/// title-based fallback for older works without a subject link.
+pub async fn subscription_episodes(subscription: &Subscription) -> Result<Vec<Episode>, ApiError> {
+    let fansub_filter = (subscription.group_id != UNGROUPED_SUBGROUP_ID)
+        .then_some(subscription.group_name.as_str());
+    let subject_url = api::subject_resources_url(
+        subscription.bangumi_id,
+        fansub_filter,
+        1,
+        api::GARDEN_PAGE_SIZE,
+    );
+    let subject_text = send_text(garden_get(subject_url)).await?;
+    let mut items = api::parse_resources_page(&subject_text)?.items;
+
+    if items.is_empty() {
+        let titles = collect_titles(
+            &subscription.bangumi_title,
+            subscription.original_title.as_deref(),
+        );
+        if !titles.is_empty() {
+            let title_url =
+                api::title_resources_url(&titles, fansub_filter, 1, api::GARDEN_PAGE_SIZE);
+            let title_text = send_text(garden_get(title_url)).await?;
+            items = api::parse_resources_page(&title_text)?.items;
+        }
+    }
+
+    if subscription.group_id == UNGROUPED_SUBGROUP_ID {
+        items = api::episodes_for_group(&items, UNGROUPED_SUBGROUP_ID);
+    }
+
+    let mut deduped = Vec::with_capacity(items.len());
+    merge_episodes(&mut deduped, items);
+    Ok(deduped)
 }

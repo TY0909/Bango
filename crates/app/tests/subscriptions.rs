@@ -12,25 +12,78 @@ use nsh_engine::{EngineConfig, Root};
 const DESKTOP: Size<nsh_core::geometry::Points> = Size::new(px(1120.0), px(760.0));
 use nsh_testing::{Headless, MemoryStorage, StubNetwork, StubResponse};
 
-const HOME: &str = r#"{
-  "items": [
-    { "id": 4111, "title": "葬送的芙莉莲", "type": "TV", "dayOfWeek": "星期五" }
-  ]
-}"#;
+fn home_json() -> String {
+    let today = bango_core::Weekday::today().number();
+    format!(
+        r#"[
+  {{
+    "weekday": {{ "id": {today}, "cn": "今日" }},
+    "items": [
+      {{
+        "id": 400602,
+        "name": "葬送のフリーレン",
+        "name_cn": "葬送的芙莉莲",
+        "air_date": "2026-10-02",
+        "images": {{ "large": "http://lain.bgm.tv/pic/cover/l/13/c5/400602_ZI8Y9.jpg" }}
+      }}
+    ]
+  }}
+]"#
+    )
+}
 
 const DETAIL: &str = r#"{
-  "id": 4111,
-  "title": "葬送的芙莉莲",
-  "type": "TV",
-  "subtitleGroups": [
-    { "id": 615, "name": "樱都字幕组", "episodeCount": 21 },
-    { "id": 616, "name": "喵萌奶茶屋", "episodeCount": 2 }
-  ]
+  "id": 400602,
+  "name": "葬送のフリーレン",
+  "name_cn": "葬送的芙莉莲",
+  "platform": "TV",
+  "date": "2026-10-02"
 }"#;
 
-const EPISODES: &str = r#"{ "items": [
-  { "title": "葬送的芙莉莲 - 28", "magnetUrl": "magnet:?xt=urn:btih:abc", "size": "1.2GB" }
-] }"#;
+const DETAIL_RESOURCES: &str = r#"{
+  "status": "OK",
+  "resources": [
+    {
+      "title": "葬送的芙莉莲 - 28",
+      "magnet": "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567",
+      "size": 1288490188,
+      "createdAt": "2026-10-05T12:00:00.000Z",
+      "subjectId": 400602,
+      "fansub": { "id": 615, "name": "樱都字幕组" }
+    },
+    {
+      "title": "葬送的芙莉莲 - 27",
+      "magnet": "magnet:?xt=urn:btih:2222222222222222222222222222222222222222",
+      "size": 1288490188,
+      "createdAt": "2026-09-28T12:00:00.000Z",
+      "subjectId": 400602,
+      "fansub": { "id": 615, "name": "樱都字幕组" }
+    },
+    {
+      "title": "[喵萌] 葬送的芙莉莲 - 01",
+      "magnet": "magnet:?xt=urn:btih:1111111111111111111111111111111111111111",
+      "size": 524288000,
+      "createdAt": "2026-10-04T12:00:00.000Z",
+      "subjectId": 400602,
+      "fansub": { "id": 616, "name": "喵萌奶茶屋" }
+    }
+  ],
+  "pagination": { "page": 1, "pageSize": 100, "complete": true }
+}"#;
+
+const GROUP_RESOURCES: &str = r#"{
+  "status": "OK",
+  "resources": [
+    {
+      "title": "葬送的芙莉莲 - 28",
+      "magnet": "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567",
+      "size": 1288490188,
+      "subjectId": 400602,
+      "fansub": { "id": 615, "name": "樱都字幕组" }
+    }
+  ],
+  "pagination": { "page": 1, "pageSize": 100, "complete": true }
+}"#;
 
 fn json(body: &str) -> StubResponse {
     let mut response = StubResponse::default();
@@ -41,25 +94,22 @@ fn json(body: &str) -> StubResponse {
 }
 
 fn routes() -> Arc<StubNetwork> {
-    let base = bango_core::api::BASE_URL;
+    let bgm = bango_core::api::BGM_BASE_URL;
+    let id = bango_core::BangumiId::new(400602);
     Arc::new(StubNetwork::new([
-        (format!("GET {base}/api/v1/bangumi"), json(HOME)),
-        (format!("GET {base}/api/v1/bangumi/4111"), json(DETAIL)),
+        (format!("GET {bgm}/calendar"), json(&home_json())),
+        (format!("GET {bgm}/v0/subjects/400602"), json(DETAIL)),
         (
-            format!("GET {base}/api/v1/bangumi/4111/episodes?page=1&pageSize=100"),
-            json(EPISODES),
+            bango_core::api::subject_resources_url(id, None, 1, 100),
+            json(DETAIL_RESOURCES),
         ),
         (
-            format!(
-                "GET {base}/api/v1/bangumi/4111/episodes?page=1&pageSize=100&subtitleGroupId=615"
-            ),
-            json(EPISODES),
+            bango_core::api::subject_resources_url(id, Some("樱都字幕组"), 1, 100),
+            json(GROUP_RESOURCES),
         ),
         (
-            format!(
-                "GET {base}/api/v1/bangumi/4111/episodes?page=1&pageSize=100&subtitleGroupId=616"
-            ),
-            json(EPISODES),
+            bango_core::api::subject_resources_url(id, Some("喵萌奶茶屋"), 1, 100),
+            json(GROUP_RESOURCES),
         ),
     ]))
 }
@@ -77,7 +127,7 @@ fn open_detail(app: &mut Headless) {
     app.wait_for("葬送的芙莉莲").expect("the listing renders");
     app.press("role:button[葬送的芙莉莲]")
         .expect("a card is pressable");
-    app.wait_for("樱都字幕组(21)")
+    app.wait_for("樱都字幕组(2)")
         .expect("the detail page shows the first group");
 }
 
@@ -101,7 +151,7 @@ fn can_remove_the_subscriptions_folder_with_it() {
     app.wait_for("葬送的芙莉莲").expect("the listing renders");
     app.press("role:button[葬送的芙莉莲]")
         .expect("a card is pressable");
-    app.wait_for("樱都字幕组(21)")
+    app.wait_for("樱都字幕组(2)")
         .expect("the first group is shown");
     app.press("订阅").expect("the group can be subscribed");
     app.press("回到主页").expect("home is one press away");
@@ -164,10 +214,10 @@ fn subscribes_the_group_chosen_by_its_tab() {
     app.wait_for("葬送的芙莉莲").expect("the listing renders");
     app.press("role:button[葬送的芙莉莲]")
         .expect("a card is pressable");
-    app.wait_for("喵萌奶茶屋(2)")
+    app.wait_for("喵萌奶茶屋(1)")
         .expect("the other group is a tab");
 
-    app.press("喵萌奶茶屋(2)")
+    app.press("喵萌奶茶屋(1)")
         .expect("the other group can be chosen");
     app.press("订阅")
         .expect("the chosen group can be subscribed");
@@ -208,7 +258,7 @@ fn opens_the_downloaded_episodes() {
     app.wait_for("葬送的芙莉莲").expect("the listing renders");
     app.press("role:button[葬送的芙莉莲]")
         .expect("a card is pressable");
-    app.wait_for("樱都字幕组(21)")
+    app.wait_for("樱都字幕组(2)")
         .expect("the first group is shown");
     app.press("订阅").expect("the group can be subscribed");
     app.press("回到主页").expect("home is one press away");
@@ -227,7 +277,7 @@ fn keeps_the_automatic_download_settings() {
     app.wait_for("葬送的芙莉莲").expect("the listing renders");
     app.press("role:button[葬送的芙莉莲]")
         .expect("a card is pressable");
-    app.wait_for("樱都字幕组(21)")
+    app.wait_for("樱都字幕组(2)")
         .expect("the first group is shown");
     app.press("订阅").expect("the group can be subscribed");
     app.wait_for("已订阅").expect("the button flips");
@@ -289,19 +339,38 @@ fn keeps_the_automatic_download_settings() {
 
 #[test]
 fn global_prefs_preview_and_override_priority() {
-    let base = bango_core::api::BASE_URL;
-    let multi_lang_episodes = r#"{ "items": [
-      { "title": "[樱都] 葬送的芙莉莲 - 28 [1080p][简日]", "magnetUrl": "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567", "size": "1.2GB" },
-      { "title": "[樱都] 葬送的芙莉莲 - 28 [1080p][繁日]", "magnetUrl": "magnet:?xt=urn:btih:fedcba9876543210fedcba9876543210fedcba98", "size": "1.2GB" }
-    ] }"#;
+    let bgm = bango_core::api::BGM_BASE_URL;
+    let id = bango_core::BangumiId::new(400602);
+    let multi_lang_resources = r#"{
+      "status": "OK",
+      "resources": [
+        {
+          "title": "[樱都] 葬送的芙莉莲 - 28 [1080p][简日]",
+          "magnet": "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567",
+          "size": 1288490188,
+          "subjectId": 400602,
+          "fansub": { "id": 615, "name": "樱都字幕组" }
+        },
+        {
+          "title": "[樱都] 葬送的芙莉莲 - 28 [1080p][繁日]",
+          "magnet": "magnet:?xt=urn:btih:fedcba9876543210fedcba9876543210fedcba98",
+          "size": 1288490188,
+          "subjectId": 400602,
+          "fansub": { "id": 615, "name": "樱都字幕组" }
+        }
+      ],
+      "pagination": { "page": 1, "pageSize": 100, "complete": true }
+    }"#;
     let network = Arc::new(StubNetwork::new([
-        (format!("GET {base}/api/v1/bangumi"), json(HOME)),
-        (format!("GET {base}/api/v1/bangumi/4111"), json(DETAIL)),
+        (format!("GET {bgm}/calendar"), json(&home_json())),
+        (format!("GET {bgm}/v0/subjects/400602"), json(DETAIL)),
         (
-            format!(
-                "GET {base}/api/v1/bangumi/4111/episodes?page=1&pageSize=100&subtitleGroupId=615"
-            ),
-            json(multi_lang_episodes),
+            bango_core::api::subject_resources_url(id, None, 1, 100),
+            json(multi_lang_resources),
+        ),
+        (
+            bango_core::api::subject_resources_url(id, Some("樱都字幕组"), 1, 100),
+            json(multi_lang_resources),
         ),
     ]));
     let storage = MemoryStorage::new([(
@@ -391,31 +460,36 @@ fn keeps_a_document_it_cannot_read() {
 
 #[test]
 fn checks_new_episodes_from_subscriptions_header() {
-    let base = bango_core::api::BASE_URL;
-    let new_episode = r#"{ "items": [
-      {
-        "title": "[樱都] 葬送的芙莉莲 - 29 [1080p][简体]",
-        "magnetUrl": "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567",
-        "size": "1.2GB",
-        "publishedAt": "2026-04-08T12:00:00Z"
-      }
-    ] }"#;
+    let bgm = bango_core::api::BGM_BASE_URL;
+    let id = bango_core::BangumiId::new(400602);
+    let new_episode = r#"{
+      "status": "OK",
+      "resources": [
+        {
+          "title": "[樱都] 葬送的芙莉莲 - 29 [1080p][简体]",
+          "magnet": "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567",
+          "size": 1288490188,
+          "createdAt": "2026-04-08T12:00:00Z",
+          "subjectId": 400602,
+          "fansub": { "id": 615, "name": "樱都字幕组" }
+        }
+      ],
+      "pagination": { "page": 1, "pageSize": 100, "complete": true }
+    }"#;
     let network = Arc::new(StubNetwork::new([
-        (format!("GET {base}/api/v1/bangumi"), json(HOME)),
+        (format!("GET {bgm}/calendar"), json(&home_json())),
         (
-            format!(
-                "GET {base}/api/v1/bangumi/4111/episodes?page=1&pageSize=100&subtitleGroupId=615"
-            ),
+            bango_core::api::subject_resources_url(id, Some("樱都字幕组"), 1, 100),
             json(new_episode),
         ),
     ]));
     let storage = MemoryStorage::new([(
         "subscriptions".to_owned(),
         r#"{
-          "version": 1,
+          "version": 2,
           "subscriptions": [
             {
-              "bangumi_id": 4111,
+              "bangumi_id": 400602,
               "bangumi_title": "葬送的芙莉莲",
               "group_id": 615,
               "group_name": "樱都字幕组",
@@ -480,10 +554,10 @@ fn renders_downloaded_episodes_header_and_ascending_metadata() {
         (
             "subscriptions".to_owned(),
             r#"{
-              "version": 1,
+              "version": 2,
               "subscriptions": [
                 {
-                  "bangumi_id": 4111,
+                  "bangumi_id": 400602,
                   "bangumi_title": "葬送的芙莉莲",
                   "group_id": 615,
                   "group_name": "樱都字幕组",
@@ -530,4 +604,44 @@ fn renders_downloaded_episodes_header_and_ascending_metadata() {
     );
 
     let _ = std::fs::remove_dir_all(&base);
+}
+
+#[test]
+fn archives_legacy_v1_mikan_subscriptions_without_losing_data() {
+    let legacy = r#"{
+      "version": 1,
+      "subscriptions": [
+        {
+          "bangumi_id": 4111,
+          "bangumi_title": "葬送的芙莉莲",
+          "group_id": 615,
+          "group_name": "樱都字幕组"
+        }
+      ]
+    }"#;
+    let storage = MemoryStorage::new([("subscriptions".to_owned(), legacy.to_owned())]);
+    let mut app = start(storage.clone(), routes());
+    app.wait_for("葬送的芙莉莲").expect("home renders");
+    app.wait_for("数据源已升级，旧订阅已备份，请重新订阅")
+        .expect("upgrade toast shows");
+    app.press("我的订阅").expect("opens subscriptions");
+    app.wait_for("还没有订阅")
+        .expect("v1 Mikan subscriptions do not pollute v2 list");
+
+    let entries = storage.entries();
+    assert_eq!(
+        entries
+            .get("subscriptions.v1.mikan.bak")
+            .map(String::as_str),
+        Some(legacy),
+        "original v1 JSON is preserved verbatim"
+    );
+    let current = entries
+        .get("subscriptions")
+        .expect("current v2 document exists");
+    assert!(current.contains("\"version\":2"), "current: {current}");
+    assert!(
+        current.contains("\"subscriptions\":[]"),
+        "current: {current}"
+    );
 }

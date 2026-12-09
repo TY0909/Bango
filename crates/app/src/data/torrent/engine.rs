@@ -10,8 +10,8 @@ use std::{
 };
 
 use bango_core::download::{
-    TaskMeta, TaskState, TaskView, https_torrent_url, is_video_file, magnet_info_hash,
-    natural_name_cmp, safe_task_file_path,
+    TaskMeta, TaskState, TaskView, effective_downloaded_bytes, https_torrent_url, is_video_file,
+    magnet_info_hash, natural_name_cmp, safe_task_file_path,
 };
 use librqbit::{
     AddTorrent, AddTorrentOptions, AddTorrentResponse, ConnectionOptions, DhtSessionConfig,
@@ -711,12 +711,18 @@ fn publish(
                 .filter(|t| !t.trim().is_empty())
                 .unwrap_or_else(|| handle.name().unwrap_or_default());
 
+            let downloaded = effective_downloaded_bytes(
+                stats.progress_bytes,
+                fetched_in_session,
+                stats.total_bytes,
+                stats.finished,
+            );
             out.push((
                 TaskView {
                     id: hash,
                     title,
                     progress: if stats.total_bytes > 0 {
-                        stats.progress_bytes as f64 / stats.total_bytes as f64
+                        downloaded as f64 / stats.total_bytes as f64
                     } else if state == TaskState::Completed {
                         1.0
                     } else {
@@ -724,7 +730,7 @@ fn publish(
                     },
                     download_rate,
                     upload_rate,
-                    downloaded: stats.progress_bytes,
+                    downloaded,
                     total: stats.total_bytes,
                     peers,
                     peers_seen,

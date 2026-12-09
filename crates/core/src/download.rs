@@ -49,14 +49,11 @@ pub fn decode_task_meta(bytes: &[u8]) -> Option<TaskMeta> {
     serde_json::from_slice(bytes).ok()
 }
 
-/// Upgrades HTTP `.torrent` links on the catalog host to HTTPS to avoid
-/// redirects and plaintext interception.
+/// Upgrades HTTP `.torrent` links to HTTPS to avoid redirects and plaintext
+/// interception.
 pub fn https_torrent_url(url: &str) -> String {
-    if let Some(host) = crate::api::BASE_URL.strip_prefix("https://") {
-        let insecure_prefix = format!("http://{host}/");
-        if let Some(rest) = url.strip_prefix(&insecure_prefix) {
-            return format!("{}/{rest}", crate::api::BASE_URL);
-        }
+    if let Some(rest) = url.strip_prefix("http://") {
+        return format!("https://{rest}");
     }
     url.to_owned()
 }
@@ -220,6 +217,26 @@ pub struct TaskView {
     pub error: Option<String>,
 }
 
+/// Effective displayed downloaded bytes for a live torrent: includes
+/// in-flight received bytes before the first full piece passes SHA-1
+/// verification while capping below `total_bytes` until `finished` is true.
+pub fn effective_downloaded_bytes(
+    progress_bytes: u64,
+    fetched_in_session: u64,
+    total_bytes: u64,
+    finished: bool,
+) -> u64 {
+    if finished {
+        return total_bytes.max(progress_bytes);
+    }
+    let raw = progress_bytes.max(fetched_in_session);
+    if total_bytes > 0 {
+        raw.min(total_bytes.saturating_sub(1))
+    } else {
+        raw
+    }
+}
+
 /// `0.375` as `37%`.
 pub fn format_percent(progress: f64) -> String {
     // Floored, as progress bars are: 99.9% still needs its last byte.
@@ -269,10 +286,70 @@ pub fn format_size(bytes: u64) -> String {
     }
 }
 
-/// The info hash of a magnet link (`xt=urn:btih:<hex>`), lower-case.
-///
-/// `None` for a link without one, or with a base32 hash: the app only
-/// keys tasks by the hexadecimal info-hash form.
+/// Decodes a 32-character RFC 4648 Base32 string into its 40-character
+/// lower-case hexadecimal info-hash representation.
+fn decode_base32_btih(raw: &str) -> Option<String> {
+    let bytes = raw.as_bytes();
+    if bytes.len() != 32 {
+        return None;
+    }
+    let mut vals = [0u8; 32];
+    for (dst, &ch) in vals.iter_mut().zip(bytes) {
+        *dst = match ch {
+            b'A'..=b'Z' => ch - b'A',
+            b'a'..=b'z' => ch - b'a',
+            b'2'..=b'7' => ch - b'2' + 26,
+            _ => return None,
+        };
+    }
+    let mut hex = String::with_capacity(40);
+    for chunk in vals.as_chunks::<8>().0 {
+        let out = [
+            (chunk[0] << 3) | (chunk[1] >> 2),
+            (chunk[1] << 6) | (chunk[2] << 1) | (chunk[3] >> 4),
+            (chunk[3] << 4) | (chunk[4] >> 1),
+            (chunk[4] << 7) | (chunk[5] << 2) | (chunk[6] >> 3),
+            (chunk[6] << 5) | chunk[7],
+        ];
+        for byte in out {
+            use std::fmt::Write as _;
+            let _ = write!(&mut hex, "{byte:02x}");
+        }
+    }
+    Some(hex)
+}
+
+/// Normalizes a magnet link's `xt=urn:btih:` parameter from 32-character Base32
+/// to canonical 40-character lower-case hexadecimal so every downstream tracker,
+/// task key, and deduplicator sees one uniform format.
+pub fn normalize_magnet_btih(magnet: &str) -> String {
+    let Some(query) = magnet.strip_prefix("magnet:?") else {
+        return magnet.to_owned();
+    };
+    let mut changed = false;
+    let mut params = Vec::new();
+    for parameter in query.split('&') {
+        if let Some((name, value)) = parameter.split_once('=')
+            && name.eq_ignore_ascii_case("xt")
+            && let Some(prefix) = value.get(..9)
+            && prefix.eq_ignore_ascii_case("urn:btih:")
+            && let Some(hex) = decode_base32_btih(&value[9..])
+        {
+            changed = true;
+            params.push(format!("{name}={prefix}{hex}"));
+            continue;
+        }
+        params.push(parameter.to_owned());
+    }
+    if changed {
+        format!("magnet:?{}", params.join("&"))
+    } else {
+        magnet.to_owned()
+    }
+}
+
+/// The info hash of a magnet link (`xt=urn:btih:<hex|base32>`), normalized to
+/// lower-case 40-char hexadecimal.
 pub fn magnet_info_hash(magnet: &str) -> Option<String> {
     let query = magnet.strip_prefix("magnet:?")?;
     for parameter in query.split('&') {
@@ -291,6 +368,9 @@ pub fn magnet_info_hash(magnet: &str) -> Option<String> {
         let hash = &value[9..];
         if hash.len() == 40 && hash.chars().all(|c| c.is_ascii_hexdigit()) {
             return Some(hash.to_ascii_lowercase());
+        }
+        if let Some(hex) = decode_base32_btih(hash) {
+            return Some(hex);
         }
     }
     None
@@ -393,17 +473,33 @@ mod tests {
     use super::*;
 
     #[test]
-    fn extracts_hex_magnet_info_hash_only() {
+    fn extracts_hex_and_base32_magnet_info_hash() {
         let upper = "magnet:?dn=Test&xt=urn:btih:0123456789ABCDEF0123456789ABCDEF01234567";
         assert_eq!(
             magnet_info_hash(upper).as_deref(),
             Some("0123456789abcdef0123456789abcdef01234567")
         );
-        // Base32 32-char hash is not treated as 40-char hex.
         assert_eq!(
-            magnet_info_hash("magnet:?xt=urn:btih:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"),
+            magnet_info_hash("magnet:?xt=urn:btih:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA").as_deref(),
+            Some("0000000000000000000000000000000000000000")
+        );
+        // Real AnimeGarden (dmhy) Base32 hash matches Mikan's 40-char Hex hash.
+        assert_eq!(
+            magnet_info_hash("magnet:?xt=urn:btih:6PEKWTKYEMWUY5M2YDCV23YSSWHJTSTI").as_deref(),
+            Some("f3c8ab4d58232d4c759ac0c55d6f12958e99ca68")
+        );
+        assert_eq!(
+            normalize_magnet_btih(
+                "magnet:?xt=urn:btih:6PEKWTKYEMWUY5M2YDCV23YSSWHJTSTI&tr=https://example.com"
+            ),
+            "magnet:?xt=urn:btih:f3c8ab4d58232d4c759ac0c55d6f12958e99ca68&tr=https://example.com"
+        );
+        // Invalid base32 chars ('0', '1', '8', '9') and wrong lengths return None.
+        assert_eq!(
+            magnet_info_hash("magnet:?xt=urn:btih:0189AAAAAAAAAAAAAAAAAAAAAAAAAAAA"),
             None
         );
+        assert_eq!(magnet_info_hash("magnet:?xt=urn:btih:ABC"), None);
         assert_eq!(magnet_info_hash("https://example.com/a.torrent"), None);
     }
 
@@ -424,6 +520,22 @@ mod tests {
         assert_eq!(format_eta(45, 1).as_deref(), Some("剩 45 秒"));
         assert_eq!(format_eta(125, 1).as_deref(), Some("剩 2 分 05 秒"));
         assert_eq!(format_eta(3665, 1).as_deref(), Some("剩 1 小时 01 分"));
+        assert_eq!(
+            effective_downloaded_bytes(0, 1_500_000, 400_000_000, false),
+            1_500_000
+        );
+        assert_eq!(
+            effective_downloaded_bytes(200_000_000, 5_000_000, 400_000_000, false),
+            200_000_000
+        );
+        assert_eq!(
+            effective_downloaded_bytes(0, 400_000_000, 400_000_000, false),
+            399_999_999
+        );
+        assert_eq!(
+            effective_downloaded_bytes(399_000_000, 1_000_000, 400_000_000, true),
+            400_000_000
+        );
     }
 
     #[test]
@@ -467,8 +579,8 @@ mod tests {
         assert_eq!(decode_task_meta(&bytes), Some(meta));
 
         assert_eq!(
-            https_torrent_url("http://mikanani.me/Download/1.torrent"),
-            "https://mikanani.me/Download/1.torrent"
+            https_torrent_url("http://example.com/Download/1.torrent"),
+            "https://example.com/Download/1.torrent"
         );
         assert_eq!(short_date("2026-11-21T18:08:27.109"), "11-21");
         assert_eq!(updated_label("2026-11-21T18:08:27.109"), "更新 11-21");

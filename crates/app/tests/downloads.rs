@@ -13,13 +13,33 @@ use nsh_engine::{EngineConfig, Root};
 const DESKTOP: Size<nsh_core::geometry::Points> = Size::new(px(1120.0), px(760.0));
 use nsh_testing::{Headless, StubNetwork, StubResponse};
 
-const HOME: &str = r#"{ "items": [{ "id": 4111, "title": "葬送的芙莉莲", "type": "TV" }] }"#;
-const DETAIL: &str = r#"{ "id": 4111, "title": "葬送的芙莉莲", "type": "TV",
-  "subtitleGroups": [{ "id": 615, "name": "樱都字幕组", "episodeCount": 1 }] }"#;
-const EPISODES: &str = r#"{ "items": [{
-  "title": "葬送的芙莉莲 - 28 [1080p]",
-  "magnetUrl": "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567",
-  "size": "1.2GB" }] }"#;
+fn calendar_json() -> String {
+    let today = bango_core::Weekday::today().number();
+    format!(
+        r#"[{{
+  "weekday": {{ "id": {today}, "cn": "今日" }},
+  "items": [{{
+    "id": 400602,
+    "name": "葬送のフリーレン",
+    "name_cn": "葬送的芙莉莲",
+    "images": {{ "large": "http://lain.bgm.tv/pic/cover/l/13/c5/400602_ZI8Y9.jpg" }}
+  }}]
+}}]"#
+    )
+}
+const DETAIL: &str =
+    r#"{ "id": 400602, "name": "葬送のフリーレン", "name_cn": "葬送的芙莉莲", "platform": "TV" }"#;
+const RESOURCES: &str = r#"{
+  "status": "OK",
+  "resources": [{
+    "title": "葬送的芙莉莲 - 28 [1080p]",
+    "magnet": "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567",
+    "size": 1288490188,
+    "subjectId": 400602,
+    "fansub": { "id": 615, "name": "樱都字幕组" }
+  }],
+  "pagination": { "page": 1, "pageSize": 100, "complete": true }
+}"#;
 
 fn json(body: &str) -> StubResponse {
     let mut response = StubResponse::default();
@@ -32,19 +52,14 @@ fn json(body: &str) -> StubResponse {
 #[test]
 #[ignore = "starts a real librqbit session and asks the trackers for metadata"]
 fn a_download_appears_in_the_center_and_cancels() {
-    let base = bango_core::api::BASE_URL;
+    let bgm = bango_core::api::BGM_BASE_URL;
+    let id = bango_core::BangumiId::new(400602);
     let network = Arc::new(StubNetwork::new([
-        (format!("GET {base}/api/v1/bangumi"), json(HOME)),
-        (format!("GET {base}/api/v1/bangumi/4111"), json(DETAIL)),
+        (format!("GET {bgm}/calendar"), json(&calendar_json())),
+        (format!("GET {bgm}/v0/subjects/400602"), json(DETAIL)),
         (
-            format!("GET {base}/api/v1/bangumi/4111/episodes?page=1&pageSize=100"),
-            json(EPISODES),
-        ),
-        (
-            format!(
-                "GET {base}/api/v1/bangumi/4111/episodes?page=1&pageSize=100&subtitleGroupId=615"
-            ),
-            json(EPISODES),
+            bango_core::api::subject_resources_url(id, None, 1, 100),
+            json(RESOURCES),
         ),
     ]));
     let mut config = EngineConfig::new(Root::of::<bango_app::App>());

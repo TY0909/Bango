@@ -95,7 +95,6 @@ pub struct AppState {
     subscriptions: Signal<Subscriptions>,
     settings: Signal<Settings>,
     search: Signal<Option<SharedString>>,
-    search_page: Signal<usize>,
     settings_open: Signal<bool>,
     dialog_open: Signal<bool>,
     sheet_open: Signal<bool>,
@@ -114,7 +113,14 @@ pub struct AppState {
 
 impl Default for AppState {
     fn default() -> Self {
-        Self {
+        Self::create().0
+    }
+}
+
+impl AppState {
+    fn create() -> (Self, bool) {
+        let (subscriptions, migrated_v1) = load_subscriptions();
+        let state = Self {
             root_owner: Owner::current(),
             root_ref: element_ref(),
             routes: signal(Vec::new()),
@@ -123,10 +129,9 @@ impl Default for AppState {
             hero_origins: signal(HashMap::new()),
             query: signal(String::new()),
             search_ref: element_ref(),
-            subscriptions: signal(load_subscriptions()),
+            subscriptions: signal(subscriptions),
             settings: signal(load_settings()),
             search: signal(None),
-            search_page: signal(1),
             settings_open: signal(false),
             dialog_open: signal(false),
             sheet_open: signal(false),
@@ -141,14 +146,13 @@ impl Default for AppState {
             pending_update: signal(None),
             toasts: ui::toasts(),
             downloads: crate::data::torrent::Downloads::default(),
-        }
+        };
+        (state, migrated_v1)
     }
-}
 
-impl AppState {
     /// Creates the state of one app root and starts the download poll.
     pub fn new() -> Self {
-        let state = Self::default();
+        let (state, migrated_v1) = Self::create();
         // The kept appearance applies from the first frame on.
         let mode = state.appearance();
         nsh_core::prelude::set_color_scheme(match mode {
@@ -188,6 +192,11 @@ impl AppState {
         set_interval(Duration::from_secs(900), move || {
             state.check_subscriptions();
         });
+        if migrated_v1 {
+            set_timeout(Duration::from_millis(500), move || {
+                toasts.show("数据源已升级，旧订阅已备份，请重新订阅");
+            });
+        }
         state
     }
 
@@ -226,7 +235,6 @@ impl AppState {
             self.routes.set(Vec::new());
             self.search.set(None);
             self.query.set(String::new());
-            self.search_page.set(1);
         });
     }
 
@@ -418,16 +426,6 @@ impl AppState {
         self.search.get()
     }
 
-    /// The results page's local page, from 1.
-    pub fn search_page(&self) -> usize {
-        self.search_page.get()
-    }
-
-    /// Shows `page` of the current query's results.
-    pub fn set_search_page(&self, page: usize) {
-        self.search_page.set(page);
-    }
-
     /// Searches the field's query, from the first page.
     pub fn open_search(&self) {
         let query = self.query().trim().to_owned();
@@ -436,7 +434,6 @@ impl AppState {
             return;
         }
         batch(|| {
-            self.search_page.set(1);
             self.search.set(Some(SharedString::from(query)));
             self.push_route(Route::Search);
         });
@@ -448,7 +445,6 @@ impl AppState {
             self.remove_routes(|route| matches!(route, Route::Search));
             self.search.set(None);
             self.query.set(String::new());
-            self.search_page.set(1);
         });
     }
 

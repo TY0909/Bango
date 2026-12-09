@@ -17,7 +17,7 @@ use crate::{
 };
 
 /// The version of the document [`encode`] writes.
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 
 /// How a subscription decides which new episodes to download automatically.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -72,6 +72,10 @@ pub struct Subscription {
     pub bangumi_id: BangumiId,
     /// Its title, kept so the subscriptions page needn't fetch it again.
     pub bangumi_title: String,
+    /// Its original title when distinct, used for fallback title search on
+    /// older works without a Bangumi subject link in AnimeGarden.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub original_title: Option<String>,
     /// Its cover, when the listing had one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cover_url: Option<String>,
@@ -111,6 +115,7 @@ impl Subscription {
         Self {
             bangumi_id,
             bangumi_title: bangumi_title.into(),
+            original_title: None,
             cover_url,
             group_id,
             group_name: group_name.into(),
@@ -120,6 +125,12 @@ impl Subscription {
             auto_download_exclude: String::new(),
             auto_since: None,
         }
+    }
+
+    /// Attaches the bangumi's original title for AnimeGarden fallback queries.
+    pub fn with_original_title(mut self, original_title: Option<String>) -> Self {
+        self.original_title = original_title;
+        self
     }
 
     /// Resolves the effective override mode, migrating legacy documents without
@@ -462,11 +473,21 @@ pub fn encode(subscriptions: &Subscriptions) -> Result<String, serde_json::Error
     serde_json::to_string(&document)
 }
 
-/// Reads what [`encode`] wrote.
-///
-/// A document from a newer version is refused rather than half-read: the
-/// caller keeps it aside instead of overwriting it.
-pub fn decode(json: &str) -> Result<Subscriptions, serde_json::Error> {
+/// Result of inspecting a persisted subscriptions JSON document.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DecodedSubscriptions {
+    /// Current v2 Bangumi + AnimeGarden subscriptions.
+    Current(Subscriptions),
+    /// Legacy v1 Mikan subscriptions (carrying whether the document held any entries).
+    LegacyV1 {
+        /// Whether any v1 subscription entries existed.
+        had_entries: bool,
+    },
+}
+
+/// Inspects a persisted subscriptions JSON document, distinguishing legacy v1
+/// Mikan data from current v2 data and rejecting unknown future versions.
+pub fn decode_document(json: &str) -> Result<DecodedSubscriptions, serde_json::Error> {
     let document: Document = serde_json::from_str(json)?;
     if document.version > VERSION {
         return Err(serde::de::Error::custom(format!(
@@ -474,9 +495,27 @@ pub fn decode(json: &str) -> Result<Subscriptions, serde_json::Error> {
             document.version
         )));
     }
-    Ok(Subscriptions {
+    if document.version == 1 {
+        return Ok(DecodedSubscriptions::LegacyV1 {
+            had_entries: !document.subscriptions.is_empty(),
+        });
+    }
+    Ok(DecodedSubscriptions::Current(Subscriptions {
         entries: document.subscriptions,
-    })
+    }))
+}
+
+/// Reads a current v2 subscriptions document written by [`encode`].
+///
+/// Legacy v1 documents or documents from a newer version return `Err` so the
+/// caller archives them instead of mixing incompatible IDs.
+pub fn decode(json: &str) -> Result<Subscriptions, serde_json::Error> {
+    match decode_document(json)? {
+        DecodedSubscriptions::Current(subscriptions) => Ok(subscriptions),
+        DecodedSubscriptions::LegacyV1 { .. } => Err(serde::de::Error::custom(
+            "legacy v1 Mikan subscriptions require backup migration",
+        )),
+    }
 }
 
 #[cfg(test)]
@@ -491,7 +530,8 @@ mod tests {
             size: None,
             published_at: published_at.map(str::to_owned),
             bangumi_id: None,
-            bangumi_title: None,
+            fansub_id: None,
+            fansub_name: None,
         }
     }
 
@@ -516,9 +556,32 @@ mod tests {
     }
 
     #[test]
-    fn migrates_legacy_subscription_mode_and_respects_priority() {
-        let legacy_json = r#"{
+    fn archives_legacy_v1_and_migrates_auto_download_mode_in_v2() {
+        let v1_non_empty = r#"{
           "version": 1,
+          "subscriptions": [
+            {
+              "bangumi_id": 1,
+              "bangumi_title": "A",
+              "group_id": 10,
+              "group_name": "G1"
+            }
+          ]
+        }"#;
+        assert_eq!(
+            decode_document(v1_non_empty).expect("inspects v1"),
+            DecodedSubscriptions::LegacyV1 { had_entries: true }
+        );
+        assert!(decode(v1_non_empty).is_err());
+
+        let v1_empty = r#"{"version":1,"subscriptions":[]}"#;
+        assert_eq!(
+            decode_document(v1_empty).expect("inspects empty v1"),
+            DecodedSubscriptions::LegacyV1 { had_entries: false }
+        );
+
+        let v2_legacy_fields = r#"{
+          "version": 2,
           "subscriptions": [
             {
               "bangumi_id": 1,
@@ -537,7 +600,7 @@ mod tests {
             }
           ]
         }"#;
-        let decoded = decode(legacy_json).expect("decodes legacy");
+        let decoded = decode(v2_legacy_fields).expect("decodes v2");
         let s1 = decoded.get(BangumiId::new(1), SubgroupId::new(10)).unwrap();
         let s2 = decoded.get(BangumiId::new(2), SubgroupId::new(20)).unwrap();
         assert_eq!(s1.effective_mode(), AutoDownloadMode::Custom);
@@ -566,7 +629,8 @@ mod tests {
             None,
             SubgroupId::new(20),
             "字幕组",
-        );
+        )
+        .with_original_title(Some("Original Title".to_owned()));
         assert!(set.add(sub.clone()));
         assert!(!set.add(sub));
         assert!(set.update_auto(

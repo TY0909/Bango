@@ -58,15 +58,18 @@ pub fn auto_download_dialog(state: AppState) -> impl IntoElement {
             let include = signal(subscription.auto_download_include.clone());
             let exclude = signal(subscription.auto_download_exclude.clone());
             let download_existing = signal(false);
-            let bangumi_id = subscription.bangumi_id;
-            let group_id = subscription.group_id;
             let subtitle = format!(
                 "{} · {}",
                 subscription.bangumi_title, subscription.group_name
             );
+            let sub_key = (subscription.bangumi_id, subscription.group_id);
+            let sub_for_fetch = subscription.clone();
             let episodes = resource(
-                move || Some((bangumi_id, group_id)),
-                |(bangumi, group), _| async move { data::catalog::episodes(bangumi, Some(group)).await },
+                move || Some(sub_key),
+                move |_, _| {
+                    let sub = sub_for_fetch.clone();
+                    async move { data::catalog::subscription_episodes(&sub).await }
+                },
             );
             let folder = state.subscription_folder(&subscription);
             let local_episodes = std::rc::Rc::new(data::library::local_episode_labels(&folder));

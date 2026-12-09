@@ -456,6 +456,7 @@ fn domain() -> impl IntoElement {
     let bangumi = Bangumi {
         id: BangumiId::new(4111),
         title: "葬送的芙莉莲".to_owned(),
+        original_title: Some("葬送のフリーレン".to_owned()),
         kind: BangumiKind::Tv,
         cover_url: None,
         broadcast_day: Some(Weekday::Fri),

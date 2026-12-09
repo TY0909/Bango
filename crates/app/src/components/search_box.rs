@@ -7,7 +7,7 @@ use crate::{shell::AppState, ui};
 /// The controlled search field: typing updates the query, Enter opens the
 /// results from their first page, and `Cmd/Ctrl+K` focuses it.
 pub fn search_box(state: AppState) -> impl IntoElement {
-    ui::input(move || state.query(), "搜索番剧或字幕组")
+    ui::input(move || state.query(), "搜索番剧")
         .leading_icon(ui::IconName::Search)
         .clearable(true)
         .input_ref(state.search_ref())

@@ -1,63 +1,38 @@
-//! Default catalog `/api/v1`: the URLs, the wire shapes and their mapping.
+//! Catalog metadata (Bangumi.tv) and BT resource aggregation (AnimeGarden).
 //!
-//! Everything here is a pure function over strings; the app performs the
-//! requests with NSH's `fetch`, so this crate stays free of transport,
-//! runtime and UI types.
+//! Everything here is pure functions over strings and domain models; the app
+//! executes the HTTP requests via NSH's `fetch` so `bango-core` stays free of
+//! transport and UI dependencies.
 
-mod dto;
-mod mapper;
+mod bgm;
+mod garden;
 
 use std::fmt;
 
-use crate::model::{BangumiId, SubgroupId};
-
-pub use mapper::{
-    EpisodePage, absolute_url, parse_detail, parse_episodes, parse_episodes_page, parse_home,
-    thumbnail_url,
+pub use bgm::{
+    BangumiSearchPage, calendar_url, detail_url, parse_calendar, parse_detail, parse_search,
+    search_request_body, search_url, thumbnail_url,
+};
+pub use garden::{
+    GARDEN_PAGE_SIZE, ResourcePage, episodes_for_group, format_byte_size, group_episodes_by_fansub,
+    parse_resources_page, subject_resources_url, title_resources_url,
 };
 
-/// Default upstream catalog API root. Isolated here so the data source can
-/// be replaced without touching the domain model or UI.
-pub const BASE_URL: &str = "https://mikanani.me";
+/// Bangumi.tv API root.
+pub const BGM_BASE_URL: &str = "https://api.bgm.tv";
 
-/// The current season's home listing; the API answers with the season in
-/// progress when no year and season are given.
-pub fn home_url() -> String {
-    format!("{BASE_URL}/api/v1/bangumi")
-}
+/// AnimeGarden API root.
+pub const GARDEN_BASE_URL: &str = "https://api.animes.garden";
 
-/// One bangumi's detail.
-pub fn detail_url(id: BangumiId) -> String {
-    format!("{BASE_URL}/api/v1/bangumi/{}", id.get())
-}
+/// User-Agent sent to Bangumi.tv API requests, as required by its API guidelines.
+pub const BGM_USER_AGENT: &str = concat!(
+    "Bango/",
+    env!("CARGO_PKG_VERSION"),
+    " (https://github.com/TY0909/Bango)"
+);
 
-/// One page of search results.
-pub fn search_url(query: &str, page: usize, page_size: usize) -> String {
-    format!(
-        "{BASE_URL}/api/v1/search?q={}&page={page}&pageSize={page_size}",
-        encode_query(query)
-    )
-}
-
-/// One page of a bangumi's episodes, optionally filtered to a group.
-pub fn episodes_url(
-    id: BangumiId,
-    page: usize,
-    page_size: usize,
-    group: Option<SubgroupId>,
-) -> String {
-    let mut url = format!(
-        "{BASE_URL}/api/v1/bangumi/{}/episodes?page={page}&pageSize={page_size}",
-        id.get()
-    );
-    if let Some(group) = group {
-        url.push_str(&format!("&subtitleGroupId={}", group.get()));
-    }
-    url
-}
-
-/// Percent-encodes one query value, as the API's examples do.
-fn encode_query(value: &str) -> String {
+/// Percent-encodes one query parameter value.
+pub(crate) fn encode_query(value: &str) -> String {
     let mut encoded = String::new();
     for byte in value.bytes() {
         match byte {

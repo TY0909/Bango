@@ -117,11 +117,7 @@ fn cover_poster(
             frame.child(image(url).size_full().object_fit(ResizeMode::Cover))
         });
     if subscription.cover_url.is_none() {
-        poster.child(
-            ui::icon(ui::IconName::List)
-                .size(ui::IconSize::Md)
-                .tone(ui::IconTone::Muted),
-        )
+        poster.child(crate::components::bangumi_card::poster_placeholder())
     } else {
         poster
     }

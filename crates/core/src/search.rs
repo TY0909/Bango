@@ -1,51 +1,28 @@
-//! Search results: episode deduplication across pages and bangumi extraction.
+//! Search and resource list deduplication across pages and providers.
 
 use std::collections::HashSet;
 
 use crate::{
     download::magnet_info_hash,
-    model::{BangumiId, Episode},
+    model::{Bangumi, BangumiId, Episode},
 };
 
-/// A bangumi that appeared in search results.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct SearchBangumi {
-    /// The bangumi's id.
-    pub id: BangumiId,
-    /// Its display title.
-    pub title: String,
-    /// How many matched release rows belong to it.
-    pub releases: usize,
-}
-
-/// The bangumi one list of releases belongs to, in the order they first appear.
-pub fn bangumi_of(episodes: &[Episode]) -> Vec<SearchBangumi> {
-    let mut found: Vec<SearchBangumi> = Vec::new();
-    for episode in episodes {
-        let (Some(id), Some(title)) = (episode.bangumi_id, episode.bangumi_title.as_deref()) else {
-            continue;
-        };
-        let title = title.trim();
-        if title.is_empty() {
-            continue;
-        }
-        match found.iter_mut().find(|bangumi| bangumi.id == id) {
-            Some(bangumi) => bangumi.releases += 1,
-            None => found.push(SearchBangumi {
-                id,
-                title: title.to_owned(),
-                releases: 1,
-            }),
+/// Appends `incoming` bangumi entries to `target`, skipping duplicate ids while
+/// preserving server relevance order.
+pub fn merge_bangumi(target: &mut Vec<Bangumi>, incoming: Vec<Bangumi>) {
+    let mut seen: HashSet<BangumiId> = target.iter().map(|b| b.id).collect();
+    for item in incoming {
+        if seen.insert(item.id) {
+            target.push(item);
         }
     }
-    found
 }
 
 /// Appends `incoming` episodes to `target`, skipping duplicates already present.
 ///
 /// Episodes are matched by magnet info-hash when available, falling back to
-/// `(title, published_at)` so page-boundary shifts on a live feed never create
-/// duplicate rows.
+/// `(title, published_at)` so cross-provider mirrors or page-boundary shifts
+/// never create duplicate rows.
 pub fn merge_episodes(target: &mut Vec<Episode>, incoming: Vec<Episode>) {
     let mut seen_hashes: HashSet<String> = HashSet::with_capacity(target.len() + incoming.len());
     let mut seen_fallback: HashSet<(String, Option<String>)> = HashSet::new();
@@ -73,41 +50,44 @@ pub fn merge_episodes(target: &mut Vec<Episode>, incoming: Vec<Episode>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::BangumiKind;
 
-    fn ep(title: &str, magnet: Option<&str>, bangumi: Option<(u32, &str)>) -> Episode {
+    fn ep(title: &str, magnet: Option<&str>) -> Episode {
         Episode {
             title: title.to_owned(),
             magnet: magnet.map(str::to_owned),
             torrent: None,
             size: None,
             published_at: Some("2026-10-01".to_owned()),
-            bangumi_id: bangumi.map(|(id, _)| BangumiId::new(id)),
-            bangumi_title: bangumi.map(|(_, t)| t.to_owned()),
+            bangumi_id: None,
+            fansub_id: None,
+            fansub_name: None,
+        }
+    }
+
+    fn bg(id: u32, title: &str) -> Bangumi {
+        Bangumi {
+            id: BangumiId::new(id),
+            title: title.to_owned(),
+            original_title: None,
+            kind: BangumiKind::Tv,
+            cover_url: None,
+            broadcast_day: None,
+            start_date: None,
+            updated_at: None,
+            description: None,
+            seasons: Vec::new(),
+            groups: Vec::new(),
         }
     }
 
     #[test]
-    fn extracts_bangumi_in_discovery_order_and_counts_releases() {
-        let list = vec![
-            ep("Ep 1", None, Some((10, "A"))),
-            ep("Ep 2", None, Some((20, "B"))),
-            ep("Ep 3", None, Some((10, "A"))),
-            ep("Orphan", None, Some((30, "   "))),
-        ];
+    fn merges_bangumi_without_duplicating_ids() {
+        let mut target = vec![bg(10, "A"), bg(20, "B")];
+        merge_bangumi(&mut target, vec![bg(20, "B dup"), bg(30, "C")]);
         assert_eq!(
-            bangumi_of(&list),
-            vec![
-                SearchBangumi {
-                    id: BangumiId::new(10),
-                    title: "A".to_owned(),
-                    releases: 2,
-                },
-                SearchBangumi {
-                    id: BangumiId::new(20),
-                    title: "B".to_owned(),
-                    releases: 1,
-                },
-            ]
+            target.iter().map(|b| b.id.get()).collect::<Vec<_>>(),
+            vec![10, 20, 30]
         );
     }
 
@@ -115,16 +95,23 @@ mod tests {
     fn merges_and_deduplicates_by_magnet_hash_or_fallback() {
         let h1 = "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567";
         let h1_upper = "magnet:?xt=urn:btih:0123456789ABCDEF0123456789ABCDEF01234567";
-        let mut target = vec![ep("Ep 1", Some(h1), None), ep("No Magnet", None, None)];
+        let dmhy_base32 = "magnet:?xt=urn:btih:6PEKWTKYEMWUY5M2YDCV23YSSWHJTSTI";
+        let mikan_hex = "magnet:?xt=urn:btih:f3c8ab4d58232d4c759ac0c55d6f12958e99ca68";
+        let mut target = vec![
+            ep("Ep 1", Some(h1)),
+            ep("No Magnet", None),
+            ep("Ep 3", Some(dmhy_base32)),
+        ];
         merge_episodes(
             &mut target,
             vec![
-                ep("Ep 1 dup", Some(h1_upper), None),
-                ep("No Magnet", None, None),
-                ep("Ep 2", None, None),
+                ep("Ep 1 dup", Some(h1_upper)),
+                ep("Ep 3 dup hex", Some(mikan_hex)),
+                ep("No Magnet", None),
+                ep("Ep 2", None),
             ],
         );
-        assert_eq!(target.len(), 3);
-        assert_eq!(target[2].title, "Ep 2");
+        assert_eq!(target.len(), 4);
+        assert_eq!(target[3].title, "Ep 2");
     }
 }

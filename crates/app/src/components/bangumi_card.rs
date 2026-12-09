@@ -41,12 +41,14 @@ pub fn bangumi_card_hero(
     let cover = poster_cover_badged_ref(bangumi.cover_url.as_deref(), Some(&cover_ref), badge);
     let kind = bangumi.kind;
     let updated = bangumi.updated_at.as_deref().map(updated_label);
+    let season = bangumi.seasons.first().map(|s| s.label());
     let day = if kind == BangumiKind::Movie || options.hide_day {
         None
     } else {
         bangumi.broadcast_day.map(|day| day.label())
     };
-    let detail = [Some(kind.label()), day, updated.as_deref()]
+    let tail = updated.as_deref().or(season.as_deref());
+    let detail = [Some(kind.label()), day, tail]
         .into_iter()
         .flatten()
         .collect::<Vec<_>>()
@@ -154,10 +156,25 @@ fn poster_cover_ref(cover_url: Option<&str>, cover_ref: Option<&ElementRef>) -> 
                 .object_fit(ResizeMode::Cover)
                 .fade_duration(tokens::motion_base()),
         ),
-        None => frame.child(
-            ui::icon(ui::IconName::List)
+        None => frame.child(poster_placeholder()),
+    }
+}
+
+/// Clean placeholder shown inside poster frames when a bangumi has no cover image.
+pub fn poster_placeholder() -> impl IntoElement {
+    view()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .gap_2()
+        .child(
+            ui::icon(ui::IconName::Film)
                 .size(ui::IconSize::Md)
                 .tone(ui::IconTone::Muted),
-        ),
-    }
+        )
+        .child(
+            text("暂无封面")
+                .text_xs()
+                .text_color(move || theme().muted_foreground),
+        )
 }

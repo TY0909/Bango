@@ -11,6 +11,7 @@ pub fn subscribe_button(
     state: AppState,
     bangumi_id: BangumiId,
     bangumi_title: impl Into<SharedString>,
+    original_title: Option<String>,
     cover_url: Option<String>,
     group_id: SubgroupId,
     group_name: impl Into<SharedString>,
@@ -24,7 +25,8 @@ pub fn subscribe_button(
         cover_url,
         group_id,
         group_name.to_string(),
-    );
+    )
+    .with_original_title(original_title);
     let join = subscription.clone();
     let leave = subscription;
     view()

@@ -3,7 +3,7 @@
 
 use bango_core::{
     AutoDownloadMode, BangumiId, SubgroupId, Subscription, Subscriptions,
-    subscriptions::{self as subscription_store, select_episodes_for_auto},
+    subscriptions::{self as subscription_store, DecodedSubscriptions, select_episodes_for_auto},
 };
 use nsh_core::prelude::*;
 use nsh_core::storage::Storage;
@@ -13,6 +13,8 @@ use super::AppState;
 
 /// The storage key the subscriptions document lives under.
 const SUBSCRIPTIONS_KEY: &str = "subscriptions";
+/// Where legacy v1 Mikan subscriptions are archived on upgrade to v2.
+const LEGACY_V1_SUBSCRIPTIONS_KEY: &str = "subscriptions.v1.mikan.bak";
 /// Where a subscriptions document this app cannot read is kept instead of
 /// being overwritten.
 const BROKEN_SUBSCRIPTIONS_KEY: &str = "subscriptions.broken";
@@ -261,12 +263,7 @@ impl AppState {
                 let state = *self;
                 self.root_owner.run(|| {
                     spawn(async move {
-                        match crate::data::catalog::episodes(
-                            current.bangumi_id,
-                            Some(current.group_id),
-                        )
-                        .await
-                        {
+                        match crate::data::catalog::subscription_episodes(&current).await {
                             Ok(episodes) => state.backfill_existing(current, episodes),
                             Err(_) => state.toasts().show("获取已有剧集失败，请稍后重试"),
                         }
@@ -383,9 +380,7 @@ impl AppState {
                 else {
                     continue;
                 };
-                match crate::data::catalog::episodes(current.bangumi_id, Some(current.group_id))
-                    .await
-                {
+                match crate::data::catalog::subscription_episodes(&current).await {
                     Ok(episodes) => {
                         succeeded += 1;
                         let (new_count, added) = state.apply_auto_check(current, episodes);
@@ -524,17 +519,29 @@ impl AppState {
     }
 }
 
-/// Reads the subscriptions the storage holds, keeping a document this app
-/// cannot read aside rather than losing it.
-pub(super) fn load_subscriptions() -> Subscriptions {
+/// Reads the subscriptions the storage holds, archiving legacy v1 Mikan
+/// documents or unreadable documents aside rather than losing them.
+///
+/// Returns `(subscriptions, migrated_non_empty_v1)`.
+pub(super) fn load_subscriptions() -> (Subscriptions, bool) {
     let Some(json) = Storage::get_item(SUBSCRIPTIONS_KEY) else {
-        return Subscriptions::new();
+        return (Subscriptions::new(), false);
     };
-    match subscription_store::decode(&json) {
-        Ok(subscriptions) => subscriptions,
+    match subscription_store::decode_document(&json) {
+        Ok(DecodedSubscriptions::Current(subscriptions)) => (subscriptions, false),
+        Ok(DecodedSubscriptions::LegacyV1 { had_entries }) => {
+            if had_entries {
+                let _ = Storage::set_item(LEGACY_V1_SUBSCRIPTIONS_KEY, json);
+            }
+            let empty = Subscriptions::new();
+            if let Ok(encoded) = subscription_store::encode(&empty) {
+                let _ = Storage::set_item(SUBSCRIPTIONS_KEY, encoded);
+            }
+            (empty, had_entries)
+        }
         Err(_) => {
             let _ = Storage::set_item(BROKEN_SUBSCRIPTIONS_KEY, json);
-            Subscriptions::new()
+            (Subscriptions::new(), false)
         }
     }
 }

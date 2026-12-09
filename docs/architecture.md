@@ -76,10 +76,11 @@ screens ──▶ shell ──▶ ui ──▶ nsh_base ──▶ nsh-core
   番剧详情,取消订阅是卡片上的独立小动作。
 - 设置是**一个**键 `settings`(外观 + 下载目录),与订阅一样带版本号、
   读不懂时另存 `settings.broken`。
-- 订阅是**一个**键 `subscriptions`,值是带版本号的 JSON 文档
+- 订阅是**一个**键 `subscriptions`,值是带版本号(`version: 2`)的 JSON 文档
   (`bango-core::subscriptions` 负责编解码,纯函数可单测)。
-- 读到读不懂的文档时,先把它复制到 `subscriptions.broken` 再以空集运行,
-  绝不静默覆盖(旧文档可能是新版本或损坏)。
+- 检测到旧版 Mikan 订阅(`version: 1`)时原样备份到 `subscriptions.v1.mikan.bak`
+  并升级为空的 v2 文档(非空时弹窗提示重新订阅);读到读不懂的文档时复制到
+  `subscriptions.broken` 再以空集运行,绝不静默覆盖(旧文档可能是新版本或损坏)。
 - 写入失败(配额、设备拒绝)用 toast 说明;内存里的状态已经是新的,
   下一次成功写入会覆盖。
 
@@ -95,14 +96,14 @@ screens ──▶ shell ──▶ ui ──▶ nsh_base ──▶ nsh-core
 
 ## 搜索
 
-- 搜索是**推入的页面**(Route::Search),`AppState` 只存 query 与当前本地页号;
-  关掉页面即清空 query,不保留结果。结果页顶部复用共享二级页顶栏加搜索框;第 1 页
-  返回后先按发现顺序占位渲染番剧卡片再并发补全详情(失败降级为无封面卡片,不丢弃、
-  不抖动),后续页按批并发拉取并在第 2 页起出错时保留已载入结果同时提示部分失败与重试。
-- 请求用 `no-cache`:上游数据源缓存曾经把一次搜索的结果返回给另一个关键词,
-  这是旧项目踩过、这次实测复现过的坑。
-- 资源合并与去重在 `bango-core::search` 完成(按磁力哈希或标题+时间去重),
-  本地每页 50 条分页。
+- 搜索是**推入的页面**(`Route::Search`),`AppState` 只存 query;关掉页面即清空 query,
+  不保留结果。结果页顶部复用共享二级页顶栏加搜索框,以番剧为核心直接请求 Bangumi.tv
+  `POST /v0/search/subjects`(`limit = 20`),不自动并发扫页,当仍有剩余条目时底部由用户点击
+  「加载更多」按需请求下一页并按 `BangumiId` 去重;加载更多失败时保留已有番剧卡片并提供重试。
+- 所有 BT 资源全部绑定到具体番剧详情页,按 AnimeGarden `subject={id}` 拉取并按 `fansub`
+  聚类展示(无归属 `subjectId` 的老番自动回退到标题 + 动画类型检索);资源跨页合并去重在
+  `bango-core::search` 完成(按磁力哈希或标题+时间去重)。
+- 请求用 `no-cache`,Bangumi.tv 请求统一附带规范 `User-Agent`。
 
 ## 导航
 
@@ -190,8 +191,9 @@ DISPLAY=:99 import -window root /tmp/shot.png
 
 ## 数据层
 
-- 端点 URL、线上 JSON 的形状(DTO)与映射都在 `bango-core/src/api/`,
-  全部是字符串进、领域类型出的纯函数,用固定 fixture 单测。
+- 端点 URL、线上 JSON 的形状(DTO)与映射都在 `bango-core/src/api/`(`bgm.rs` 对接
+  Bangumi.tv 番剧元数据,`garden.rs` 对接 AnimeGarden 多源 BT 资源),全部是字符串进、
+  领域类型出的纯函数,用固定 fixture 单测。
 - `app/src/data/` 只负责"发请求":用 `nsh_core::prelude::fetch` 拿字节,
   检查状态码,交给 mapper。它没有自己的解析逻辑。
 - 页面用 `resource` 持有结果:加载中、错误、空、有数据四种状态都在

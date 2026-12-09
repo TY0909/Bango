@@ -36,11 +36,6 @@ enum EpisodeActionState {
     Idle,
 }
 
-/// A row for `episode`, shared by the detail and search pages.
-pub fn episode_row(state: AppState, episode: Episode) -> ui::ListItem {
-    episode_row_in(state, episode, move || state.download_dir())
-}
-
 /// A row for `episode` whose download goes into `download_dir`, read when
 /// the user presses it (the detail page follows the selected group).
 pub fn episode_row_in(

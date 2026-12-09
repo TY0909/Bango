@@ -16,7 +16,7 @@ pub mod subscriptions;
 pub use api::ApiError;
 pub use download::{TaskState, TaskView};
 pub use model::{Bangumi, BangumiId, BangumiKind, Episode, SubgroupId, SubtitleGroup, Weekday};
-pub use search::{SearchBangumi, bangumi_of, merge_episodes};
+pub use search::{merge_bangumi, merge_episodes};
 pub use season::{Season, SeasonName};
 pub use settings::{
     AppearanceMode, AutoDownloadPrefs, FormatPref, LanguagePref, ResolutionPref, Settings,
