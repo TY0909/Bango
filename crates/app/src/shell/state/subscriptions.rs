@@ -126,10 +126,31 @@ impl AppState {
         self.new_episodes.update(|counts| {
             counts.remove(&(subscription.bangumi_id.get(), subscription.group_id.get()));
         });
+        self.active_hero.set(None);
         self.push_route(super::Route::SubscriptionDownloads {
             bangumi: subscription.bangumi_id,
             group: subscription.group_id,
         });
+    }
+
+    /// Opens the downloaded episodes of `subscription` with a Hero transition
+    /// expanding from `cover_ref`.
+    pub fn open_subscription_downloads_from(
+        &self,
+        subscription: &Subscription,
+        cover_ref: ElementRef,
+    ) {
+        self.new_episodes.update(|counts| {
+            counts.remove(&(subscription.bangumi_id.get(), subscription.group_id.get()));
+        });
+        self.launch_hero_enter(
+            super::Route::SubscriptionDownloads {
+                bangumi: subscription.bangumi_id,
+                group: subscription.group_id,
+            },
+            subscription.cover_url.clone(),
+            cover_ref,
+        );
     }
 
     /// How many new episodes a subscription has since its last check.
@@ -143,7 +164,18 @@ impl AppState {
 
     /// Closes the downloaded episodes page.
     pub fn close_subscription_downloads(&self) {
-        self.remove_routes(|route| matches!(route, super::Route::SubscriptionDownloads { .. }));
+        let closing_key = self.routes.with_untracked(|routes| {
+            routes.iter().rev().find_map(|route| match route {
+                super::Route::SubscriptionDownloads { .. } => Some(route.key()),
+                _ => None,
+            })
+        });
+        batch(|| {
+            self.remove_routes(|route| matches!(route, super::Route::SubscriptionDownloads { .. }));
+            if let Some(key) = closing_key {
+                self.trigger_hero_exit(&key);
+            }
+        });
     }
 
     /// The subscription whose downloaded episodes are shown.

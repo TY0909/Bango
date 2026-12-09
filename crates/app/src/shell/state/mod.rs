@@ -4,11 +4,17 @@
 //! updater each have a file of their own. Child modules may read the private
 //! signals, screens may not.
 
-use bango_core::{AppearanceMode, BangumiId, Settings, SubgroupId, Subscription, Subscriptions};
+use bango_core::{
+    AppearanceMode, Bangumi, BangumiId, Settings, SubgroupId, Subscription, Subscriptions,
+};
 use nsh_core::element::Owner;
 use nsh_core::prelude::*;
+use std::collections::HashMap;
 use std::time::Duration;
 
+use super::{
+    BangumiPreview, HeroDirection, HeroFlight, HeroOrigin, HeroRect, compute_detail_poster_rect,
+};
 use crate::ui;
 
 mod settings;
@@ -36,6 +42,7 @@ pub enum Route {
     Detail {
         bangumi: BangumiId,
         group: Option<SubgroupId>,
+        preview: Option<BangumiPreview>,
     },
     /// Development-only design system gallery.
     #[cfg(debug_assertions)]
@@ -78,7 +85,11 @@ impl Route {
 #[derive(Clone, Copy)]
 pub struct AppState {
     root_owner: Owner,
+    root_ref: ElementRef,
     routes: Signal<Vec<Route>>,
+    active_hero: Signal<Option<HeroFlight>>,
+    hero_seq: Signal<u64>,
+    hero_origins: Signal<HashMap<String, HeroOrigin>>,
     query: Signal<String>,
     search_ref: ElementRef,
     subscriptions: Signal<Subscriptions>,
@@ -105,7 +116,11 @@ impl Default for AppState {
     fn default() -> Self {
         Self {
             root_owner: Owner::current(),
+            root_ref: element_ref(),
             routes: signal(Vec::new()),
+            active_hero: signal(None),
+            hero_seq: signal(0),
+            hero_origins: signal(HashMap::new()),
             query: signal(String::new()),
             search_ref: element_ref(),
             subscriptions: signal(load_subscriptions()),
@@ -206,11 +221,132 @@ impl AppState {
     /// search starts from an empty field.
     pub fn go_home(&self) {
         batch(|| {
+            self.active_hero.set(None);
+            self.hero_origins.set(HashMap::new());
             self.routes.set(Vec::new());
             self.search.set(None);
             self.query.set(String::new());
             self.search_page.set(1);
         });
+    }
+
+    /// Reference to the root window shell for measuring Hero bounds.
+    pub fn root_ref(&self) -> ElementRef {
+        self.root_ref
+    }
+
+    /// Active shared-element Hero transition, if one is currently playing.
+    pub fn active_hero(&self) -> Option<HeroFlight> {
+        self.active_hero.get()
+    }
+
+    /// Whether `route_key` currently has an entering Hero poster flying over it.
+    pub fn is_hero_entering(&self, route_key: &str) -> bool {
+        self.active_hero.with(|hero| {
+            hero.as_ref().is_some_and(|flight| {
+                flight.direction == HeroDirection::Enter && flight.target_route == route_key
+            })
+        })
+    }
+
+    /// Clears the active Hero flight matching `id`.
+    pub fn finish_hero(&self, id: u64) {
+        self.active_hero.update(|hero| {
+            if hero.as_ref().is_some_and(|flight| flight.id == id) {
+                *hero = None;
+            }
+        });
+    }
+
+    pub(super) fn launch_hero_enter(
+        &self,
+        route: Route,
+        cover_url: Option<String>,
+        cover_ref: ElementRef,
+    ) {
+        if reduce_motion() {
+            batch(|| {
+                self.active_hero.set(None);
+                self.push_route(route);
+            });
+            return;
+        }
+        let state = *self;
+        self.root_owner.run(|| {
+            spawn(async move {
+                let origin_measure = cover_ref.measure().await;
+                let root_measure = state.root_ref.measure().await;
+                if let (Some(origin), Some(root)) = (origin_measure, root_measure)
+                    && origin.frame.size.width.0 > 0.0
+                    && origin.frame.size.height.0 > 0.0
+                    && root.frame.size.width.0 > 0.0
+                    && root.frame.size.height.0 > 0.0
+                {
+                    let from = HeroRect {
+                        x: origin.page.x.0,
+                        y: origin.page.y.0,
+                        width: origin.frame.size.width.0,
+                        height: origin.frame.size.height.0,
+                    };
+                    let viewport = (root.frame.size.width.0, root.frame.size.height.0);
+                    let to = compute_detail_poster_rect(viewport.0);
+                    let target_route = route.key();
+                    let next_id = state.hero_seq.get_untracked() + 1;
+                    batch(|| {
+                        state.hero_seq.set(next_id);
+                        state.hero_origins.update(|map| {
+                            map.insert(
+                                target_route.clone(),
+                                HeroOrigin {
+                                    from,
+                                    cover_url: cover_url.clone(),
+                                    viewport,
+                                },
+                            );
+                        });
+                        state.active_hero.set(Some(HeroFlight {
+                            id: next_id,
+                            target_route,
+                            direction: HeroDirection::Enter,
+                            from,
+                            to,
+                            viewport,
+                            cover_url,
+                        }));
+                        state.push_route(route);
+                    });
+                } else {
+                    state.push_route(route);
+                }
+            });
+        });
+    }
+
+    pub(super) fn trigger_hero_exit(&self, route_key: &str) {
+        let origin = self.hero_origins.with(|map| map.get(route_key).cloned());
+        if let Some(HeroOrigin {
+            from,
+            cover_url,
+            viewport,
+        }) = origin
+            && !reduce_motion()
+        {
+            let to = compute_detail_poster_rect(viewport.0);
+            let next_id = self.hero_seq.get_untracked() + 1;
+            self.hero_seq.set(next_id);
+            self.hero_origins.update(|map| {
+                map.remove(route_key);
+            });
+            self.active_hero.set(Some(HeroFlight {
+                id: next_id,
+                target_route: route_key.to_owned(),
+                direction: HeroDirection::Exit,
+                from,
+                to,
+                viewport,
+                cover_url,
+            }));
+        }
     }
 
     /// Opens the subscriptions page.
@@ -320,7 +456,9 @@ impl AppState {
     pub fn detail_initial_group(&self, bangumi: BangumiId) -> Option<SubgroupId> {
         self.routes.with_untracked(|routes| {
             routes.iter().rev().find_map(|route| match route {
-                Route::Detail { bangumi: b, group } if *b == bangumi => *group,
+                Route::Detail {
+                    bangumi: b, group, ..
+                } if *b == bangumi => *group,
                 _ => None,
             })
         })
@@ -328,25 +466,47 @@ impl AppState {
 
     /// Pushes a bangumi's detail page.
     pub fn open_detail(&self, id: BangumiId) {
+        self.active_hero.set(None);
         self.push_route(Route::Detail {
             bangumi: id,
             group: None,
+            preview: None,
         });
+    }
+
+    /// Pushes a bangumi's detail page with a shared-element Hero transition
+    /// expanding from `cover_ref`.
+    pub fn open_detail_from(&self, bangumi: &Bangumi, cover_ref: ElementRef) {
+        let route = Route::Detail {
+            bangumi: bangumi.id,
+            group: None,
+            preview: Some(BangumiPreview {
+                title: bangumi.title.clone(),
+                cover_url: bangumi.cover_url.clone(),
+            }),
+        };
+        self.launch_hero_enter(route, bangumi.cover_url.clone(), cover_ref);
     }
 
     /// Pushes a bangumi's detail page with `group` pre-selected.
     pub fn open_detail_group(&self, id: BangumiId, group: SubgroupId) {
+        self.active_hero.set(None);
         self.push_route(Route::Detail {
             bangumi: id,
             group: Some(group),
+            preview: None,
         });
     }
 
     /// Pops the detail page for `id` (or the top-most detail page).
     pub fn close_detail(&self, id: BangumiId) {
-        self.remove_routes(
-            |route| matches!(route, Route::Detail { bangumi, .. } if *bangumi == id),
-        );
+        let route_key = format!("detail-{}", id.get());
+        batch(|| {
+            self.remove_routes(
+                |route| matches!(route, Route::Detail { bangumi, .. } if *bangumi == id),
+            );
+            self.trigger_hero_exit(&route_key);
+        });
     }
 
     /// Whether the settings dialog is open.

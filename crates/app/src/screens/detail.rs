@@ -16,13 +16,14 @@ use crate::{
         subscribe_button::subscribe_button,
     },
     data,
-    shell::AppState,
+    shell::{AppState, BangumiPreview},
     ui,
     ui::tokens,
 };
 
 /// The detail page of `id`: a secondary page with a pinned header.
-pub fn page(state: AppState, id: BangumiId) -> impl IntoElement {
+pub fn page(state: AppState, id: BangumiId, preview: Option<BangumiPreview>) -> impl IntoElement {
+    let route_key = format!("detail-{}", id.get());
     let detail = resource(
         move || Some(id),
         |id, _| async move { data::catalog::detail(id).await },
@@ -56,10 +57,11 @@ pub fn page(state: AppState, id: BangumiId) -> impl IntoElement {
                         .max_w(px(tokens::grid_max()))
                         .gap_6()
                         .flex_col()
-                        .child(when(
-                            move || detail.loading() && detail.get().is_none(),
-                            loading,
-                        ))
+                        .child(when(move || detail.loading() && detail.get().is_none(), {
+                            let loading_key = route_key.clone();
+                            let preview = preview.clone();
+                            move || loading_view(state, loading_key.clone(), preview.clone())
+                        }))
                         .child(when(
                             move || detail.error().is_some(),
                             move || {
@@ -82,7 +84,7 @@ pub fn page(state: AppState, id: BangumiId) -> impl IntoElement {
                                 .w_full()
                                 .flex_col()
                                 .gap_6()
-                                .child(overview(bangumi.clone()))
+                                .child(overview(state, route_key.clone(), bangumi.clone()))
                                 .child(episodes_section(state, bangumi, group, episodes))
                                 .into_element()
                         })),
@@ -92,7 +94,7 @@ pub fn page(state: AppState, id: BangumiId) -> impl IntoElement {
 }
 
 /// The poster and the synopsis.
-fn overview(bangumi: Bangumi) -> impl IntoElement {
+fn overview(state: AppState, route_key: String, bangumi: Bangumi) -> impl IntoElement {
     // The source carries hard line breaks for a phone-width page; the
     // synopsis reads as one paragraph here.
     let description = bangumi
@@ -128,33 +130,7 @@ fn overview(bangumi: Bangumi) -> impl IntoElement {
         .flex_row()
         .items_start()
         .gap_5()
-        .child(
-            view()
-                .w(px(tokens::detail_cover_width()))
-                .h(px(tokens::detail_cover_height()))
-                .flex_shrink(0.0)
-                .rounded(tokens::radius_card())
-                .border_1()
-                .border_color(move || theme().border)
-                .overflow_hidden()
-                .items_center()
-                .justify_center()
-                .bg(move || theme().muted)
-                .when_some(
-                    bangumi
-                        .cover_url
-                        .as_deref()
-                        .map(bango_core::api::thumbnail_url),
-                    |frame, url| {
-                        frame.child(
-                            image(url)
-                                .size_full()
-                                .object_fit(ResizeMode::Cover)
-                                .fade_duration(tokens::motion_base()),
-                        )
-                    },
-                ),
-        )
+        .child(poster_box(state, route_key, bangumi.cover_url.as_deref()))
         .child(
             view()
                 .flex_col()
@@ -306,26 +282,65 @@ fn episodes_section(
     column.child(panel)
 }
 
-/// The page's loading state: the poster and the synopsis, as blocks.
-fn loading() -> impl IntoElement {
+/// The page's loading state: shows instant preview poster/title during Hero
+/// navigation, or placeholder blocks when opened without preview data.
+fn loading_view(
+    state: AppState,
+    route_key: String,
+    preview: Option<BangumiPreview>,
+) -> impl IntoElement {
+    let poster: AnyElement = match preview.as_ref() {
+        Some(preview) => poster_box(state, route_key, preview.cover_url.as_deref()).into_element(),
+        None => view()
+            .w(px(tokens::detail_cover_width()))
+            .h(px(tokens::detail_cover_height()))
+            .flex_shrink(0.0)
+            .rounded(tokens::radius_card())
+            .bg(move || theme().muted)
+            .into_element(),
+    };
+    let mut right = view().flex_1().flex_col().gap_3();
+    if let Some(preview) = preview {
+        right = right
+            .child(
+                text(preview.title)
+                    .text_xl()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(move || theme().foreground),
+            )
+            .child(ui::skeleton_lines(4));
+    } else {
+        right = right.child(ui::skeleton()).child(ui::skeleton_lines(4));
+    }
     view()
         .flex_row()
         .items_start()
         .gap_5()
-        .child(
-            view()
-                .w(px(tokens::detail_cover_width()))
-                .h(px(tokens::detail_cover_height()))
-                .flex_shrink(0.0)
-                .rounded(tokens::radius_card())
-                .bg(move || theme().muted),
-        )
-        .child(
-            view()
-                .flex_1()
-                .flex_col()
-                .gap_2()
-                .child(ui::skeleton())
-                .child(ui::skeleton_lines(4)),
+        .child(poster)
+        .child(right)
+}
+
+fn poster_box(state: AppState, route_key: String, cover_url: Option<&str>) -> impl IntoElement {
+    view()
+        .w(px(tokens::detail_cover_width()))
+        .h(px(tokens::detail_cover_height()))
+        .flex_shrink(0.0)
+        .rounded(tokens::radius_card())
+        .border_1()
+        .border_color(move || theme().border)
+        .overflow_hidden()
+        .items_center()
+        .justify_center()
+        .bg(move || theme().muted)
+        .opacity(move || {
+            if state.is_hero_entering(&route_key) {
+                0.0_f32
+            } else {
+                1.0_f32
+            }
+        })
+        .when_some(
+            cover_url.map(bango_core::api::thumbnail_url),
+            |frame, url| frame.child(image(url).size_full().object_fit(ResizeMode::Cover)),
         )
 }

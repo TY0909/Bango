@@ -64,12 +64,17 @@ fn two_column_body(
     subscription: &Subscription,
     entries_memo: Memo<Vec<DownloadedEntry>>,
 ) -> impl IntoElement {
+    let route_key = format!(
+        "downloads-{}-{}",
+        subscription.bangumi_id.get(),
+        subscription.group_id.get()
+    );
     view()
         .w_full()
         .flex_row()
         .items_start()
         .gap_6()
-        .child(cover_poster(subscription))
+        .child(cover_poster(state, route_key, subscription))
         .child(
             view()
                 .flex_1()
@@ -81,7 +86,11 @@ fn two_column_body(
         )
 }
 
-fn cover_poster(subscription: &Subscription) -> impl IntoElement {
+fn cover_poster(
+    state: AppState,
+    route_key: String,
+    subscription: &Subscription,
+) -> impl IntoElement {
     let cover_url = subscription
         .cover_url
         .as_deref()
@@ -97,13 +106,15 @@ fn cover_poster(subscription: &Subscription) -> impl IntoElement {
         .items_center()
         .justify_center()
         .bg(move || theme().muted)
+        .opacity(move || {
+            if state.is_hero_entering(&route_key) {
+                0.0_f32
+            } else {
+                1.0_f32
+            }
+        })
         .when_some(cover_url, |frame, url| {
-            frame.child(
-                image(url)
-                    .size_full()
-                    .object_fit(ResizeMode::Cover)
-                    .fade_duration(tokens::motion_base()),
-            )
+            frame.child(image(url).size_full().object_fit(ResizeMode::Cover))
         });
     if subscription.cover_url.is_none() {
         poster.child(

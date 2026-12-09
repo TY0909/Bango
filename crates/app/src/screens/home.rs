@@ -6,7 +6,7 @@ use nsh_core::prelude::*;
 
 use crate::{
     components::{
-        bangumi_card::{CardMetaOptions, bangumi_card_with_options, poster_grid, skeleton_card},
+        bangumi_card::{CardMetaOptions, bangumi_card_hero, poster_grid, skeleton_card},
         error_card::error_card,
     },
     data,
@@ -170,7 +170,8 @@ fn grid(state: AppState, items: Vec<Bangumi>, hide_day: bool) -> impl IntoElemen
     let options = CardMetaOptions { hide_day };
     poster_grid().children(items.into_iter().map(move |bangumi| {
         let id = bangumi.id;
-        bangumi_card_with_options(
+        let preview = bangumi.clone();
+        bangumi_card_hero(
             bangumi,
             options,
             move || {
@@ -183,7 +184,7 @@ fn grid(state: AppState, items: Vec<Bangumi>, hide_day: bool) -> impl IntoElemen
                     None
                 }
             },
-            move || state.open_detail(id),
+            move |cover_ref| state.open_detail_from(&preview, cover_ref),
         )
     }))
 }

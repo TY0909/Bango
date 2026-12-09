@@ -206,6 +206,17 @@ pub fn cover_height() -> f32 {
     number("cover-height", 220.0)
 }
 
+/// Line height for poster card titles (`card-title-line-height`).
+pub fn card_title_line_height() -> f32 {
+    number("card-title-line-height", 20.0)
+}
+
+/// Fixed 2-line box height for poster card titles (`card-title-height`) so
+/// 1-line titles center vertically and metadata lines align across every row.
+pub fn card_title_height() -> f32 {
+    number("card-title-height", 40.0)
+}
+
 /// The widest the content column grows (`grid-max`).
 pub fn grid_max() -> f32 {
     number("grid-max", 1440.0)

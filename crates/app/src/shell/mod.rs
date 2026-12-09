@@ -12,11 +12,15 @@ use crate::{screens, ui};
 
 mod dialogs;
 mod downloads_sheet;
+mod hero;
 mod import;
 mod state;
 mod top_bar;
 mod tray;
 
+pub use hero::{
+    BangumiPreview, HeroDirection, HeroFlight, HeroOrigin, HeroRect, compute_detail_poster_rect,
+};
 pub use import::{import_args, import_file, import_url, quit_app, show_main_window};
 pub use state::{AppState, Route, UpdateStatus};
 pub use top_bar::downloads_trigger;
@@ -29,6 +33,8 @@ use top_bar::top_bar;
 /// The window's content: the top bar above the navigation stack.
 pub fn shell(state: AppState) -> impl IntoElement {
     view()
+        .relative()
+        .element_ref(&state.root_ref())
         .size_full()
         .flex_col()
         .bg(move || theme().background)
@@ -64,6 +70,7 @@ pub fn shell(state: AppState) -> impl IntoElement {
         .child(screens::subscription_dialogs::unsubscribe_dialog(state))
         .child(screens::subscription_dialogs::auto_download_dialog(state))
         .child(downloads_sheet(state))
+        .child(hero::hero_overlay(state))
         .child(
             view()
                 .absolute()
@@ -95,14 +102,18 @@ fn route_page(state: AppState, route: Route) -> impl IntoElement {
             .key(key)
             .title("已下载")
             .header_visible(false)
+            .animation(nsh_core::ScreenAnimation::None)
             .on_dismiss(move || state.close_subscription_downloads())
             .child(screens::subscription_downloads::page(state)),
-        Route::Detail { bangumi, .. } => nav_page()
+        Route::Detail {
+            bangumi, preview, ..
+        } => nav_page()
             .key(key)
             .title("详情")
             .header_visible(false)
+            .animation(nsh_core::ScreenAnimation::None)
             .on_dismiss(move || state.close_detail(bangumi))
-            .child(screens::detail::page(state, bangumi)),
+            .child(screens::detail::page(state, bangumi, preview)),
         #[cfg(debug_assertions)]
         Route::Gallery => nav_page()
             .key(key)

@@ -2,12 +2,11 @@
 
 use bango_core::Subscription;
 use nsh_base::theme;
-use nsh_core::element::FontWeight;
 use nsh_core::geometry::px;
 use nsh_core::prelude::*;
 
 use crate::{
-    components::bangumi_card::{poster_cover_badged, poster_grid},
+    components::bangumi_card::{card_title_slot, poster_cover_badged_ref, poster_grid},
     shell::AppState,
     ui,
     ui::tokens,
@@ -90,10 +89,15 @@ fn card(state: AppState, subscription: Subscription) -> impl IntoElement {
     let auto_badge = subscription.clone();
     let menu_label = format!("{} 更多操作", subscription.bangumi_title);
 
-    let cover = poster_cover_badged(subscription.cover_url.as_deref(), move || {
-        let count = state.new_episode_count(&new_badge);
-        (count > 0).then(|| (format!("{count} 新"), ui::BadgeTone::Success))
-    });
+    let cover_ref = element_ref();
+    let cover = poster_cover_badged_ref(
+        subscription.cover_url.as_deref(),
+        Some(&cover_ref),
+        move || {
+            let count = state.new_episode_count(&new_badge);
+            (count > 0).then(|| (format!("{count} 新"), ui::BadgeTone::Success))
+        },
+    );
 
     let body = nsh_base::button()
         .w_full()
@@ -103,15 +107,9 @@ fn card(state: AppState, subscription: Subscription) -> impl IntoElement {
         .rounded(tokens::radius_card())
         .accessibility_label(format!("{} 已下载剧集", subscription.bangumi_title))
         .focus_visible(ui::focus_ring)
-        .on_press(move || state.open_subscription_downloads(&downloaded))
+        .on_press(move || state.open_subscription_downloads_from(&downloaded, cover_ref))
         .child(cover)
-        .child(
-            text(subscription.bangumi_title.clone())
-                .text_sm()
-                .font_weight(FontWeight::MEDIUM)
-                .number_of_lines(2)
-                .text_color(move || theme().foreground),
-        );
+        .child(card_title_slot(subscription.bangumi_title.clone()));
 
     let actions = ui::menu(
         ui::icon_button(ui::IconName::More, menu_label)

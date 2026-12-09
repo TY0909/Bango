@@ -13,7 +13,7 @@ use nsh_core::prelude::*;
 
 use crate::{
     components::{
-        bangumi_card::{bangumi_card, poster_grid},
+        bangumi_card::{CardMetaOptions, bangumi_card_hero, poster_grid},
         episode_row::{episode_key, episode_row},
         error_card::error_card,
         search_box::search_box,
@@ -347,7 +347,13 @@ fn bangumi_grid(state: AppState, sigs: SearchSignals) -> impl IntoElement {
                 let detail = computed(move || sigs.details.with(|map| map.get(&id).cloned()));
                 dynamic(move || {
                     let bangumi = detail.get().unwrap_or_else(|| stub_bangumi(&stub));
-                    bangumi_card(bangumi, move || state.open_detail(id))
+                    let preview = bangumi.clone();
+                    bangumi_card_hero(
+                        bangumi,
+                        CardMetaOptions::default(),
+                        || None,
+                        move |cover_ref| state.open_detail_from(&preview, cover_ref),
+                    )
                 })
             },
         )))

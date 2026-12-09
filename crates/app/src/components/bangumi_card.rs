@@ -3,6 +3,7 @@
 use bango_core::{Bangumi, BangumiKind, api::thumbnail_url, download::updated_label};
 use nsh_base::theme;
 use nsh_core::element::{FontWeight, ResizeMode};
+use nsh_core::geometry::px;
 use nsh_core::prelude::*;
 
 use crate::ui::{self, tokens};
@@ -27,30 +28,17 @@ pub fn poster_grid() -> View {
         .gap_y_6()
 }
 
-/// A card for `bangumi`; `on_press` opens it.
-pub fn bangumi_card(bangumi: Bangumi, on_press: impl Fn() + 'static) -> impl IntoElement {
-    bangumi_card_marked(bangumi, || None, on_press)
-}
-
-/// A card for `bangumi` with an optional reactive corner badge (for example
-/// `"已订阅"` or `"2 新"`).
-pub fn bangumi_card_marked(
-    bangumi: Bangumi,
-    badge: impl Fn() -> Option<(String, ui::BadgeTone)> + 'static,
-    on_press: impl Fn() + 'static,
-) -> impl IntoElement {
-    bangumi_card_with_options(bangumi, CardMetaOptions::default(), badge, on_press)
-}
-
-/// A card for `bangumi` with display options and an optional reactive corner badge.
-pub fn bangumi_card_with_options(
+/// A card for `bangumi` that captures its cover's [`ElementRef`] and passes it
+/// to `on_press` for shared-element Hero transitions.
+pub fn bangumi_card_hero(
     bangumi: Bangumi,
     options: CardMetaOptions,
     badge: impl Fn() -> Option<(String, ui::BadgeTone)> + 'static,
-    on_press: impl Fn() + 'static,
+    on_press: impl Fn(ElementRef) + 'static,
 ) -> impl IntoElement {
+    let cover_ref = element_ref();
     let title = bangumi.title.clone();
-    let cover = poster_cover_badged(bangumi.cover_url.as_deref(), badge);
+    let cover = poster_cover_badged_ref(bangumi.cover_url.as_deref(), Some(&cover_ref), badge);
     let kind = bangumi.kind;
     let updated = bangumi.updated_at.as_deref().map(updated_label);
     let day = if kind == BangumiKind::Movie || options.hide_day {
@@ -72,18 +60,12 @@ pub fn bangumi_card_with_options(
         .p_2()
         .rounded(tokens::radius_card())
         .accessibility_label(title.clone())
-        .on_press(on_press)
+        .on_press(move || on_press(cover_ref))
         .focus_visible(ui::focus_ring)
         .hover(|style| style.bg(move || theme().accent))
         .active(|style| style.opacity(0.85))
         .child(cover)
-        .child(
-            text(title)
-                .text_sm()
-                .font_weight(FontWeight::MEDIUM)
-                .number_of_lines(2)
-                .text_color(move || theme().foreground),
-        )
+        .child(card_title_slot(title))
         .child(
             text(detail)
                 .text_xs()
@@ -92,15 +74,34 @@ pub fn bangumi_card_with_options(
         )
 }
 
-/// A poster cover with an optional reactive corner badge aligned to `radius-badge`.
-pub fn poster_cover_badged(
+/// Fixed 2-line height title container vertically centering 1-line titles so
+/// bottom metadata aligns consistently across every card row.
+pub fn card_title_slot(title: impl Into<SharedString>) -> impl IntoElement {
+    let title: SharedString = title.into();
+    view()
+        .w_full()
+        .h(px(tokens::card_title_height()))
+        .justify_center()
+        .child(
+            text(title)
+                .text_sm()
+                .line_height(px(tokens::card_title_line_height()))
+                .font_weight(FontWeight::MEDIUM)
+                .number_of_lines(2)
+                .text_color(move || theme().foreground),
+        )
+}
+
+/// A badged poster cover with an optional [`ElementRef`] attached to the image box.
+pub fn poster_cover_badged_ref(
     cover_url: Option<&str>,
+    cover_ref: Option<&ElementRef>,
     badge: impl Fn() -> Option<(String, ui::BadgeTone)> + 'static,
 ) -> impl IntoElement {
     view()
         .relative()
         .w_full()
-        .child(poster_cover(cover_url))
+        .child(poster_cover_ref(cover_url, cover_ref))
         .child(dynamic(move || match badge() {
             Some((label, tone)) => view()
                 .absolute()
@@ -114,7 +115,7 @@ pub fn poster_cover_badged(
         }))
 }
 
-/// A fluid skeleton placeholder matching [`bangumi_card`] inside [`poster_grid`].
+/// A fluid skeleton placeholder matching [`bangumi_card_hero`] inside [`poster_grid`].
 pub fn skeleton_card() -> impl IntoElement {
     view()
         .w_full()
@@ -132,9 +133,8 @@ pub fn skeleton_card() -> impl IntoElement {
         .child(ui::skeleton())
 }
 
-/// The poster: a lightweight WebP thumbnail when available, a quiet bordered block otherwise.
-pub fn poster_cover(cover_url: Option<&str>) -> impl IntoElement {
-    let frame = view()
+fn poster_cover_ref(cover_url: Option<&str>, cover_ref: Option<&ElementRef>) -> impl IntoElement {
+    let mut frame = view()
         .w_full()
         .aspect_ratio(tokens::card_width() / tokens::cover_height())
         .rounded(tokens::radius())
@@ -144,6 +144,9 @@ pub fn poster_cover(cover_url: Option<&str>) -> impl IntoElement {
         .items_center()
         .justify_center()
         .bg(move || theme().muted);
+    if let Some(handle) = cover_ref {
+        frame = frame.element_ref(handle);
+    }
     match cover_url {
         Some(url) => frame.child(
             image(thumbnail_url(url))
