@@ -263,7 +263,7 @@ pub fn episode_key(episode: &Episode) -> String {
 
 /// Copies `magnet` and reports what the platform answered.
 fn copy_magnet(state: AppState, magnet: String) {
-    let answer = set_clipboard(magnet);
+    let answer = set_clipboard_text(magnet);
     spawn(async move {
         match answer.await {
             ClipboardWrite::Failed => state.toasts().show("复制失败:剪贴板不可用"),

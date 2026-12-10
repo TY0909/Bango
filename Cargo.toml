@@ -12,16 +12,16 @@ publish = false
 [workspace.dependencies]
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 librqbit = { version = "9.0.1", default-features = false, features = ["rust-tls"] }
-nsh-base = { version = "0.8.1", default-features = false }
+nsh-base = { version = "0.9.0", default-features = false }
 nsh-icon = "0.2.4"
 nsh-icon-lucide = "0.2.4"
-nsh-core = "0.8.1"
-nsh-engine = { version = "0.8.1", default-features = false }
-nsh-platform-linux = { version = "0.8.1", default-features = false, features = ["net", "svg"] }
-nsh-platform-macos = { version = "0.8.1", default-features = false, features = ["svg"] }
-nsh-platform-windows = { version = "0.8.1", default-features = false, features = ["net", "svg"] }
-nsh-testing = { version = "0.8.1", default-features = false, features = ["live"] }
-nsh-updater = "0.8.1"
+nsh-core = "0.9.0"
+nsh-engine = { version = "0.9.0", default-features = false }
+nsh-platform-linux = { version = "0.9.0", default-features = false, features = ["net", "svg", "webp"] }
+nsh-platform-macos = { version = "0.9.0", default-features = false, features = ["svg"] }
+nsh-platform-windows = { version = "0.9.0", default-features = false, features = ["net", "svg", "webp"] }
+nsh-testing = { version = "0.9.0", default-features = false, features = ["live"] }
+nsh-updater = "0.9.0"
 serde = { version = "1", features = ["derive"] }
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time"] }
 serde_json = "1"
