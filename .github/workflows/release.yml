@@ -15,6 +15,7 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  NSH_VERSION: v0.8.1
 
 jobs:
   check:
@@ -51,6 +52,7 @@ jobs:
           cargo fmt --all --check
           cargo clippy --workspace --all-targets --all-features -- --deny warnings
           cargo test --workspace
+          nsh --version
           nsh check
           nsh test
 
