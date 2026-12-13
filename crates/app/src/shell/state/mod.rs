@@ -5,7 +5,8 @@
 //! signals, screens may not.
 
 use bango_core::{
-    AppearanceMode, Bangumi, BangumiId, Settings, SubgroupId, Subscription, Subscriptions,
+    AppearanceMode, Bangumi, BangumiId, CatalogIndex, Settings, SubgroupId, Subscription,
+    Subscriptions,
 };
 use nsh_core::element::Owner;
 use nsh_core::prelude::*;
@@ -17,12 +18,14 @@ use super::{
 };
 use crate::ui;
 
+mod catalog;
 mod settings;
 mod subscriptions;
 mod updater;
 
 pub use updater::UpdateStatus;
 
+use catalog::load_catalog_index;
 use settings::load_settings;
 use subscriptions::load_subscriptions;
 
@@ -94,6 +97,10 @@ pub struct AppState {
     search_ref: ElementRef,
     subscriptions: Signal<Subscriptions>,
     settings: Signal<Settings>,
+    catalog: Stored<CatalogIndex>,
+    catalog_version: Signal<u64>,
+    catalog_backfill_started: Stored<bool>,
+    media_origin: Signal<&'static str>,
     search: Signal<Option<SharedString>>,
     settings_open: Signal<bool>,
     dialog_open: Signal<bool>,
@@ -113,14 +120,13 @@ pub struct AppState {
 
 impl Default for AppState {
     fn default() -> Self {
-        Self::create().0
+        Self::create()
     }
 }
 
 impl AppState {
-    fn create() -> (Self, bool) {
-        let (subscriptions, migrated_v1) = load_subscriptions();
-        let state = Self {
+    fn create() -> Self {
+        Self {
             root_owner: Owner::current(),
             root_ref: element_ref(),
             routes: signal(Vec::new()),
@@ -129,8 +135,12 @@ impl AppState {
             hero_origins: signal(HashMap::new()),
             query: signal(String::new()),
             search_ref: element_ref(),
-            subscriptions: signal(subscriptions),
+            subscriptions: signal(load_subscriptions()),
             settings: signal(load_settings()),
+            catalog: stored(load_catalog_index()),
+            catalog_version: signal(0),
+            catalog_backfill_started: stored(false),
+            media_origin: signal(bango_core::api::BASE_URL),
             search: signal(None),
             settings_open: signal(false),
             dialog_open: signal(false),
@@ -146,13 +156,12 @@ impl AppState {
             pending_update: signal(None),
             toasts: ui::toasts(),
             downloads: crate::data::torrent::Downloads::default(),
-        };
-        (state, migrated_v1)
+        }
     }
 
     /// Creates the state of one app root and starts the download poll.
     pub fn new() -> Self {
-        let (state, migrated_v1) = Self::create();
+        let state = Self::create();
         // The kept appearance applies from the first frame on.
         let mode = state.appearance();
         nsh_core::prelude::set_color_scheme(match mode {
@@ -192,11 +201,6 @@ impl AppState {
         set_interval(Duration::from_secs(900), move || {
             state.check_subscriptions();
         });
-        if migrated_v1 {
-            set_timeout(Duration::from_millis(500), move || {
-                toasts.show("数据源已升级，旧订阅已备份，请重新订阅");
-            });
-        }
         state
     }
 
@@ -208,6 +212,26 @@ impl AppState {
     /// Whether the home page is the one on top: no secondary page is open.
     pub fn is_home(&self) -> bool {
         self.routes.with(|routes| routes.is_empty())
+    }
+
+    /// Active Mikan origin used for poster cover and thumbnail URLs.
+    pub fn media_origin(&self) -> &'static str {
+        self.media_origin.get()
+    }
+
+    /// Updates [`Self::media_origin`] when an API response resolved on another
+    /// Mikan origin (e.g. Cloudflare redirect to `https://mikanani.me` overseas).
+    pub fn observe_media_origin(&self, origin: Option<&'static str>) {
+        if let Some(origin) = origin
+            && self.media_origin.get_untracked() != origin
+        {
+            self.media_origin.set(origin);
+        }
+    }
+
+    /// Resolves `raw` into a Mikan thumbnail URL using the active media origin.
+    pub fn thumbnail_url(&self, raw: &str) -> String {
+        bango_core::api::thumbnail_url_for_origin(raw, self.media_origin())
     }
 
     /// Pushes `route` onto the top of the navigation stack (moving an existing

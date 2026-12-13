@@ -6,14 +6,10 @@ use std::path::Path;
 
 use super::AppState;
 
-/// Shows and focuses the app's main window, from the tray or an external
-/// link.
+/// Shows and focuses the app's main window, from the tray, a system reopen
+/// or an external link.
 pub fn show_main_window() {
-    let Some(window) = open_window(new_window().id("main")) else {
-        return;
-    };
-    window.show();
-    window.focus();
+    let _ = open_window(new_window().id("main"));
 }
 
 /// Ends the app, from the tray menu or the settings dialog.

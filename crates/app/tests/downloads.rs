@@ -13,32 +13,39 @@ use nsh_engine::{EngineConfig, Root};
 const DESKTOP: Size<nsh_core::geometry::Points> = Size::new(px(1120.0), px(760.0));
 use nsh_testing::{Headless, StubNetwork, StubResponse};
 
-fn calendar_json() -> String {
-    let today = bango_core::Weekday::today().number();
+fn home_json() -> String {
+    let today = bango_core::Weekday::today().label();
     format!(
-        r#"[{{
-  "weekday": {{ "id": {today}, "cn": "今日" }},
+        r#"{{
   "items": [{{
-    "id": 400602,
-    "name": "葬送のフリーレン",
-    "name_cn": "葬送的芙莉莲",
-    "images": {{ "large": "http://lain.bgm.tv/pic/cover/l/13/c5/400602_ZI8Y9.jpg" }}
+    "id": 4111,
+    "title": "葬送的芙莉莲",
+    "type": "TV",
+    "dayOfWeek": "{today}",
+    "coverUrl": "/images/Bangumi/202610/frieren.jpg",
+    "seasons": [{{ "year": 2026, "season": "秋" }}]
   }}]
-}}]"#
+}}"#
     )
 }
-const DETAIL: &str =
-    r#"{ "id": 400602, "name": "葬送のフリーレン", "name_cn": "葬送的芙莉莲", "platform": "TV" }"#;
-const RESOURCES: &str = r#"{
-  "status": "OK",
-  "resources": [{
+
+const DETAIL: &str = r#"{
+  "id": 4111,
+  "title": "葬送的芙莉莲",
+  "type": "TV",
+  "subtitleGroups": [{ "id": 615, "name": "樱都字幕组", "episodeCount": 1 }]
+}"#;
+
+const EPISODES: &str = r#"{
+  "hasMore": false,
+  "items": [{
     "title": "葬送的芙莉莲 - 28 [1080p]",
-    "magnet": "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567",
-    "size": 1288490188,
-    "subjectId": 400602,
-    "fansub": { "id": 615, "name": "樱都字幕组" }
-  }],
-  "pagination": { "page": 1, "pageSize": 100, "complete": true }
+    "magnetUrl": "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567",
+    "size": "1.20 GB",
+    "bangumiId": 4111,
+    "subtitleGroupId": 615,
+    "subtitleGroupName": "樱都字幕组"
+  }]
 }"#;
 
 fn json(body: &str) -> StubResponse {
@@ -52,14 +59,23 @@ fn json(body: &str) -> StubResponse {
 #[test]
 #[ignore = "starts a real librqbit session and asks the trackers for metadata"]
 fn a_download_appears_in_the_center_and_cancels() {
-    let bgm = bango_core::api::BGM_BASE_URL;
-    let id = bango_core::BangumiId::new(400602);
+    let base = bango_core::api::BASE_URL;
+    let id = bango_core::BangumiId::new(4111);
+    let group_id = bango_core::SubgroupId::new(615);
     let network = Arc::new(StubNetwork::new([
-        (format!("GET {bgm}/calendar"), json(&calendar_json())),
-        (format!("GET {bgm}/v0/subjects/400602"), json(DETAIL)),
+        (format!("GET {base}/api/v1/bangumi"), json(&home_json())),
+        (format!("GET {base}/api/v1/bangumi/4111"), json(DETAIL)),
         (
-            bango_core::api::subject_resources_url(id, None, 1, 100),
-            json(RESOURCES),
+            format!(
+                "GET {}",
+                bango_core::api::episodes_url(
+                    id,
+                    1,
+                    bango_core::api::EPISODES_PAGE_SIZE,
+                    Some(group_id)
+                )
+            ),
+            json(EPISODES),
         ),
     ]));
     let mut config = EngineConfig::new(Root::of::<bango_app::App>());

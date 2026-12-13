@@ -1,108 +1,97 @@
-//! End-to-end UI flows: home calendar, detail page, AnimeGarden resources,
-//! title fallback, magnet copy, and Bangumi.tv on-demand search pagination.
+//! End-to-end UI flows: home calendar, detail page, Mikan episodes,
+//! local catalog search with delta persistence, episode pagination, magnet copy,
+//! and macOS reopen behavior.
 
 use std::sync::Arc;
 
 use nsh_core::geometry::{Size, px};
 use nsh_engine::{EngineConfig, Root};
-use nsh_testing::{Headless, StubNetwork, StubResponse};
+use nsh_testing::{Headless, MemoryStorage, StubNetwork, StubResponse};
 
 const DESKTOP: Size<nsh_core::geometry::Points> = Size::new(px(1120.0), px(760.0));
 
-fn calendar_json() -> String {
-    let today = bango_core::Weekday::today().number();
+fn home_json() -> String {
+    let today = bango_core::Weekday::today().label();
     format!(
-        r#"[
-  {{
-    "weekday": {{ "id": {today}, "cn": "今日" }},
-    "items": [
-      {{
-        "id": 400602,
-        "name": "葬送のフリーレン",
-        "name_cn": "葬送的芙莉莲",
-        "summary": "",
-        "air_date": "2023-09-29",
-        "air_weekday": {today},
-        "images": {{ "large": "http://lain.bgm.tv/pic/cover/l/13/c5/400602_ZI8Y9.jpg" }}
-      }},
-      {{
-        "id": 399999,
-        "name": "ルックバック",
-        "name_cn": "蓦然回首 剧场版",
-        "summary": "",
-        "air_date": "2024-06-28",
-        "air_weekday": {today},
-        "images": {{ "large": "http://lain.bgm.tv/pic/cover/l/lookback.jpg" }}
-      }},
-      {{
-        "id": 498559,
-        "name": "Electro Andes",
-        "name_cn": "",
-        "summary": "",
-        "air_date": "2024-01-01",
-        "air_weekday": {today},
-        "images": null
-      }}
-    ]
-  }}
-]"#
+        r#"{{
+  "items": [
+    {{
+      "id": 4111,
+      "title": "葬送的芙莉莲",
+      "titleOriginal": "葬送のフリーレン",
+      "type": "TV",
+      "dayOfWeek": "{today}",
+      "coverUrl": "/images/Bangumi/202610/frieren.jpg",
+      "startDate": "2026-10-02T00:00:00",
+      "seasons": [{{ "year": 2026, "season": "秋" }}]
+    }},
+    {{
+      "id": 4112,
+      "title": "蓦然回首 剧场版",
+      "titleOriginal": "ルックバック",
+      "type": "剧场版",
+      "dayOfWeek": "{today}",
+      "coverUrl": "/images/Bangumi/202610/lookback.jpg",
+      "startDate": "2026-10-03T00:00:00",
+      "seasons": [{{ "year": 2026, "season": "秋" }}]
+    }}
+  ]
+}}"#
     )
 }
 
 const DETAIL_FRIEREN: &str = r#"{
-  "id": 400602,
-  "name": "葬送のフリーレン",
-  "name_cn": "葬送的芙莉莲",
-  "platform": "TV",
-  "date": "2023-09-29",
-  "summary": "打倒魔王之后，精灵魔法使芙莉莲踏上了理解人类的旅途。",
-  "infobox": [
-    { "key": "别名", "value": [{ "v": "Frieren" }] },
-    { "key": "放送星期", "value": "星期五" }
+  "id": 4111,
+  "title": "葬送的芙莉莲",
+  "titleOriginal": "葬送のフリーレン",
+  "type": "TV",
+  "dayOfWeek": "星期五",
+  "coverUrl": "/images/Bangumi/202610/frieren.jpg",
+  "description": "打倒魔王之后，精灵魔法使芙莉莲踏上了理解人类的旅途。",
+  "seasons": [{ "year": 2026, "season": "秋" }],
+  "subtitleGroups": [
+    { "id": 615, "name": "樱都字幕组", "episodeCount": 1 }
   ]
 }"#;
 
-const RESOURCES_FRIEREN: &str = r#"{
-  "status": "OK",
-  "resources": [
+const EPISODES_FRIEREN: &str = r#"{
+  "hasMore": false,
+  "items": [
     {
       "title": "葬送的芙莉莲 - 28 [1080p]",
-      "magnet": "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567",
-      "size": 1288490188,
-      "createdAt": "2026-11-21T18:08:27.109Z",
-      "subjectId": 400602,
-      "fansub": { "id": 615, "name": "樱都字幕组" }
-    }
-  ],
-  "pagination": { "page": 1, "pageSize": 100, "complete": true }
-}"#;
-
-const SEARCH_PAGE_1: &str = r#"{
-  "total": 2,
-  "limit": 20,
-  "offset": 0,
-  "data": [
-    {
-      "id": 3887,
-      "name": "スティール・ボール・ラン",
-      "name_cn": "飙马野郎 JOJO的奇妙冒险",
-      "platform": "WEB",
-      "date": "2026-03-19"
+      "magnetUrl": "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567",
+      "torrentUrl": "http://mikanani.me/Download/20261002/0123456789abcdef0123456789abcdef01234567.torrent",
+      "size": "1.20 GB",
+      "publishedAt": "2026-11-21T18:08:27.109Z",
+      "bangumiId": 4111,
+      "subtitleGroupId": 615,
+      "subtitleGroupName": "樱都字幕组"
     }
   ]
 }"#;
 
-const SEARCH_PAGE_2: &str = r#"{
-  "total": 2,
-  "limit": 20,
-  "offset": 1,
-  "data": [
+const DETAIL_JOJO_DIAMOND: &str = r#"{
+  "id": 688,
+  "title": "JOJO的奇妙冒险 不灭钻石",
+  "type": "TV",
+  "coverUrl": "/images/Bangumi/201604/6ba17d4c.jpg",
+  "seasons": [{ "year": 2016, "season": "春" }],
+  "subtitleGroups": [
+    { "id": 615, "name": "樱都字幕组", "episodeCount": 1 }
+  ]
+}"#;
+
+const EPISODES_JOJO_DIAMOND: &str = r#"{
+  "hasMore": false,
+  "items": [
     {
-      "id": 43558,
-      "name": "ジョジョの奇妙な冒険",
-      "name_cn": "JOJO的奇妙冒险",
-      "platform": "TV",
-      "date": "2012-10-05"
+      "title": "[樱都字幕组] JOJO的奇妙冒险 不灭钻石 01-39 合集 [1080p]",
+      "magnetUrl": "magnet:?xt=urn:btih:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "size": "5.00 GB",
+      "publishedAt": "2016-12-25T12:00:00Z",
+      "bangumiId": 688,
+      "subtitleGroupId": 615,
+      "subtitleGroupName": "樱都字幕组"
     }
   ]
 }"#;
@@ -122,30 +111,47 @@ fn start(network: Arc<StubNetwork>) -> Headless {
     Headless::start(config).expect("the app starts headless")
 }
 
+fn start_with_storage(storage: Arc<MemoryStorage>, network: Arc<StubNetwork>) -> Headless {
+    let mut config = EngineConfig::new(Root::of::<bango_app::App>());
+    config.storage = Some(storage);
+    config.viewport = DESKTOP;
+    config.network = Some(network);
+    Headless::start(config).expect("the app starts headless")
+}
+
 #[test]
 fn home_detail_and_magnet_copy_flow() {
-    let bgm = bango_core::api::BGM_BASE_URL;
-    let garden = bango_core::api::GARDEN_BASE_URL;
+    let base = bango_core::api::BASE_URL;
+    let frieren_id = bango_core::BangumiId::new(4111);
+    let group_id = bango_core::SubgroupId::new(615);
     let today = bango_core::Weekday::today();
     let mut app = start(Arc::new(StubNetwork::new([
-        (format!("GET {bgm}/calendar"), json(&calendar_json())),
+        (format!("GET {base}/api/v1/bangumi"), json(&home_json())),
         (
-            format!("GET {bgm}/v0/subjects/400602"),
+            format!("GET {base}/api/v1/bangumi/4111"),
             json(DETAIL_FRIEREN),
         ),
         (
-            format!("GET {garden}/resources?subject=400602&page=1&pageSize=100"),
-            json(RESOURCES_FRIEREN),
+            format!(
+                "GET {}",
+                bango_core::api::episodes_url(
+                    frieren_id,
+                    1,
+                    bango_core::api::EPISODES_PAGE_SIZE,
+                    Some(group_id)
+                )
+            ),
+            json(EPISODES_FRIEREN),
         ),
     ])));
     app.wait_for("葬送的芙莉莲").expect("home renders");
     assert!(
-        app.screen().accessibility_state("Electro Andes").is_err(),
-        "no-cover items are filtered out from home calendar"
-    );
-    assert!(
         app.screen().accessibility_state("全部").is_err(),
         "All tab is removed"
+    );
+    assert!(
+        app.screen().accessibility_state("蓦然回首 剧场版").is_err(),
+        "movies stay isolated under the 剧场版 tab instead of duplicating on weekday tabs"
     );
     assert!(
         app.screen()
@@ -162,101 +168,132 @@ fn home_detail_and_magnet_copy_flow() {
     app.press("label:复制磁力链接").expect("copy magnet");
     app.wait_for("已复制磁力链接").expect("copy toast shows");
     app.press("label:返回").expect("returns to home");
-    app.wait_for("蓦然回首 剧场版").expect("home is back");
+    app.wait_for("葬送的芙莉莲").expect("home is back");
+    app.press("role:tab[剧场版]")
+        .expect("switches to Movie tab");
+    app.wait_for("蓦然回首 剧场版")
+        .expect("movie renders under 剧场版 tab");
 }
 
 #[test]
-fn search_bangumi_and_load_more_on_demand() {
-    let bgm = bango_core::api::BGM_BASE_URL;
-    let network = Arc::new(StubNetwork::new([
-        (format!("GET {bgm}/calendar"), json(&calendar_json())),
-        (
-            format!("POST {bgm}/v0/search/subjects?limit=20&offset=0"),
-            json(SEARCH_PAGE_1),
-        ),
-        (
-            format!("POST {bgm}/v0/search/subjects?limit=20&offset=1"),
-            json(SEARCH_PAGE_2),
-        ),
-    ]));
-    let mut app = start(network.clone());
-    app.wait_for("葬送的芙莉莲").expect("home renders");
+fn local_search_finds_seed_and_persists_current_season_offline() {
+    let base = bango_core::api::BASE_URL;
+    let today = bango_core::Weekday::today().label();
+    let live_home = format!(
+        r#"{{
+  "items": [
+    {{
+      "id": 999001,
+      "title": "星海回响测试新番",
+      "titleOriginal": "Hoshiumi Echo Test",
+      "type": "TV",
+      "dayOfWeek": "{today}",
+      "coverUrl": "/images/Bangumi/202610/hoshiumi.jpg",
+      "seasons": [{{ "year": 2026, "season": "秋" }}]
+    }}
+  ]
+}}"#
+    );
+    let storage = MemoryStorage::new(Vec::<(String, String)>::new());
+    let network = Arc::new(StubNetwork::new([(
+        format!("GET {base}/api/v1/bangumi"),
+        json(&live_home),
+    )]));
+    let mut app = start_with_storage(storage.clone(), network.clone());
+    app.wait_for("星海回响测试新番").expect("home renders");
+
+    // Search bundled historical seed locally (no network requests beyond home).
     app.type_text("label:搜索番剧", "JOJO")
         .expect("types query");
     app.press_key("Enter").expect("submits search");
-
-    app.wait_for("搜索结果（1 / 2）")
-        .expect("page 1 count shows");
-    app.wait_for("飙马野郎 JOJO的奇妙冒险")
-        .expect("page 1 card renders");
-    app.wait_for("加载更多").expect("load more button shows");
-
-    // Verify page 2 was NOT fetched automatically.
-    assert!(
-        !network
-            .requests()
-            .iter()
-            .any(|req| req.url.contains("offset=1")),
-        "search must not auto-fetch subsequent pages"
+    app.wait_for("JOJO的奇妙冒险 不灭钻石")
+        .expect("historical seed entry renders");
+    app.wait_for("飙马野郎 JOJO的奇妙冒险 第一赛段")
+        .expect("current seed entry renders");
+    assert_eq!(
+        network.requests().len(),
+        1,
+        "local search must not issue search HTTP requests"
     );
+    app.press("label:返回").expect("returns to home");
 
-    app.press("加载更多").expect("clicks load more");
-    app.wait_for("搜索结果（2）").expect("combined count shows");
-    app.wait_for("JOJO的奇妙冒险").expect("page 2 card appends");
-    app.wait_for_gone("加载更多", std::time::Duration::from_secs(2))
-        .expect("load more button disappears when all results loaded");
+    // Search newly fetched current-season item by original title.
+    app.type_text("label:搜索番剧", "Hoshiumi")
+        .expect("types original title query");
+    app.press_key("Enter").expect("submits search");
+    app.wait_for("星海回响测试新番")
+        .expect("current-season item matched by original title");
+
+    let delta = storage
+        .entries()
+        .get("catalog.delta")
+        .cloned()
+        .expect("catalog.delta is persisted");
+    assert!(delta.contains("999001"), "delta: {delta}");
+    drop(app);
+
+    // Restart completely offline: persisted current-season item remains searchable.
+    let mut offline_app = start_with_storage(
+        storage,
+        Arc::new(StubNetwork::new(Vec::<(String, StubResponse)>::new())),
+    );
+    offline_app
+        .wait_for("载入失败")
+        .expect("offline home shows error");
+    offline_app
+        .type_text("label:搜索番剧", "星海回响")
+        .expect("types offline search query");
+    offline_app
+        .press_key("Enter")
+        .expect("submits offline search");
+    offline_app
+        .wait_for("星海回响测试新番")
+        .expect("persisted delta survives restart and works offline");
 }
 
 #[test]
 fn search_to_detail_preserves_stack_and_weekday_empty_state() {
-    let bgm = bango_core::api::BGM_BASE_URL;
-    let garden = bango_core::api::GARDEN_BASE_URL;
-    let frieren_search = r#"{
-      "total": 1,
-      "limit": 20,
-      "offset": 0,
-      "data": [
-        {
-          "id": 400602,
-          "name": "葬送のフリーレン",
-          "name_cn": "葬送的芙莉莲",
-          "platform": "TV",
-          "date": "2023-09-29"
-        }
-      ]
-    }"#;
+    let base = bango_core::api::BASE_URL;
+    let jojo_id = bango_core::BangumiId::new(688);
+    let group_id = bango_core::SubgroupId::new(615);
     let today = bango_core::Weekday::today();
-    let today_num = today.number();
     let empty_day = today.next();
-    let frieren_only_calendar = format!(
-        r#"[
-      {{
-        "weekday": {{ "id": {today_num}, "cn": "今日" }},
-        "items": [
-          {{
-            "id": 400602,
-            "name": "葬送のフリーレン",
-            "name_cn": "葬送的芙莉莲",
-            "air_date": "2023-09-29",
-            "images": {{ "large": "http://lain.bgm.tv/pic/cover/l/13/c5/400602_ZI8Y9.jpg" }}
-          }}
-        ]
-      }}
-    ]"#
+    let frieren_only_home = format!(
+        r#"{{
+  "items": [
+    {{
+      "id": 4111,
+      "title": "葬送的芙莉莲",
+      "titleOriginal": "葬送のフリーレン",
+      "type": "TV",
+      "dayOfWeek": "{}",
+      "coverUrl": "/images/Bangumi/202610/frieren.jpg",
+      "seasons": [{{ "year": 2026, "season": "秋" }}]
+    }}
+  ]
+}}"#,
+        today.label()
     );
     let mut app = start(Arc::new(StubNetwork::new([
-        (format!("GET {bgm}/calendar"), json(&frieren_only_calendar)),
         (
-            format!("POST {bgm}/v0/search/subjects?limit=20&offset=0"),
-            json(frieren_search),
+            format!("GET {base}/api/v1/bangumi"),
+            json(&frieren_only_home),
         ),
         (
-            format!("GET {bgm}/v0/subjects/400602"),
-            json(DETAIL_FRIEREN),
+            format!("GET {base}/api/v1/bangumi/688"),
+            json(DETAIL_JOJO_DIAMOND),
         ),
         (
-            format!("GET {garden}/resources?subject=400602&page=1&pageSize=100"),
-            json(RESOURCES_FRIEREN),
+            format!(
+                "GET {}",
+                bango_core::api::episodes_url(
+                    jojo_id,
+                    1,
+                    bango_core::api::EPISODES_PAGE_SIZE,
+                    Some(group_id)
+                )
+            ),
+            json(EPISODES_JOJO_DIAMOND),
         ),
     ])));
 
@@ -265,14 +302,17 @@ fn search_to_detail_preserves_stack_and_weekday_empty_state() {
         .expect("weekday filter tab");
     app.wait_for("这一天没有新番")
         .expect("weekday tab empty state renders");
+    app.press("剧场版").expect("movie filter tab");
+    app.wait_for("当前没有剧场版")
+        .expect("movie tab empty state renders");
     app.press(today.short_label()).expect("back to today tab");
 
-    app.type_text("label:搜索番剧", "芙莉莲")
-        .expect("types query");
+    app.type_text("label:搜索番剧", "JOJO 不灭")
+        .expect("types multi-token query");
     app.press_key("Enter").expect("submits search");
     app.wait_for("搜索结果（1）")
-        .expect("search renders bangumi");
-    app.press("role:button[葬送的芙莉莲]")
+        .expect("search renders exact multi-token match");
+    app.press("role:button[JOJO的奇妙冒险 不灭钻石]")
         .expect("opens detail from search");
     app.wait_for("樱都字幕组(1)").expect("detail renders");
     app.press("label:返回").expect("pops detail back to search");
@@ -288,105 +328,104 @@ fn search_to_detail_preserves_stack_and_weekday_empty_state() {
 }
 
 #[test]
-fn detail_falls_back_to_title_search_when_subject_has_no_resources() {
-    let bgm = bango_core::api::BGM_BASE_URL;
-    let empty_resources =
-        r#"{"status":"OK","resources":[],"pagination":{"page":1,"pageSize":100,"complete":true}}"#;
-    let old_jojo_detail = r#"{
-      "id": 43558,
-      "name": "ジョジョの奇妙な冒険",
-      "name_cn": "JOJO的奇妙冒险",
-      "platform": "TV",
-      "date": "2012-10-05"
-    }"#;
-    let old_jojo_search = r#"{
-      "total": 1,
-      "limit": 20,
-      "offset": 0,
-      "data": [{ "id": 43558, "name": "ジョジョの奇妙な冒険", "name_cn": "JOJO的奇妙冒险", "platform": "TV", "date": "2012-10-05" }]
-    }"#;
-    let fallback_resources = r#"{
-      "status": "OK",
-      "resources": [
-        {
-          "title": "[诸神字幕组] JOJO的奇妙冒险 01-26 合集",
-          "magnet": "magnet:?xt=urn:btih:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-          "size": 5368709120,
-          "createdAt": "2013-05-01T12:00:00.000Z",
-          "fansub": { "id": 88, "name": "诸神字幕组" }
-        }
-      ],
-      "pagination": { "page": 1, "pageSize": 100, "complete": true }
-    }"#;
-    let fallback_url = bango_core::api::title_resources_url(
-        &["JOJO的奇妙冒险", "ジョジョの奇妙な冒険"],
-        None,
-        1,
-        100,
-    );
-
-    let mut app = start(Arc::new(StubNetwork::new([
-        (format!("GET {bgm}/calendar"), json(&calendar_json())),
-        (
-            format!("POST {bgm}/v0/search/subjects?limit=20&offset=0"),
-            json(old_jojo_search),
-        ),
-        (
-            format!("GET {bgm}/v0/subjects/43558"),
-            json(old_jojo_detail),
-        ),
-        (
-            bango_core::api::subject_resources_url(bango_core::BangumiId::new(43558), None, 1, 100),
-            json(empty_resources),
-        ),
-        (fallback_url, json(fallback_resources)),
-    ])));
-
-    app.wait_for("葬送的芙莉莲").expect("home renders");
-    app.type_text("label:搜索番剧", "JOJO")
-        .expect("types query");
-    app.press_key("Enter").expect("submits search");
-    app.wait_for("JOJO的奇妙冒险").expect("search card renders");
-    app.wait_for("暂无封面")
-        .expect("search still renders no-cover items with upgraded placeholder");
-    app.press("role:button[JOJO的奇妙冒险]")
-        .expect("opens detail");
-
-    app.wait_for("按标题匹配资源")
-        .expect("title fallback badge shows");
-    app.wait_for("诸神字幕组(1)").expect("fansub group renders");
-    app.wait_for("[诸神字幕组] JOJO的奇妙冒险 01-26 合集")
-        .expect("fallback episode renders");
-}
-
-#[test]
-fn search_reports_load_more_failure_and_retries() {
-    let bgm = bango_core::api::BGM_BASE_URL;
+fn detail_episode_pagination_reports_failure_and_retries() {
+    let base = bango_core::api::BASE_URL;
+    let frieren_id = bango_core::BangumiId::new(4111);
+    let group_id = bango_core::SubgroupId::new(615);
+    let page_1 = r#"{
+  "hasMore": true,
+  "items": [
+    {
+      "title": "葬送的芙莉莲 - 28 [1080p]",
+      "magnetUrl": "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567",
+      "size": "1.20 GB",
+      "publishedAt": "2026-11-21T18:08:27.109Z",
+      "bangumiId": 4111,
+      "subtitleGroupId": 615,
+      "subtitleGroupName": "樱都字幕组"
+    }
+  ]
+}"#;
     let mut err_response = StubResponse::default();
     err_response.status = 500;
     err_response.body = b"error".to_vec();
 
     let mut app = start(Arc::new(StubNetwork::new([
-        (format!("GET {bgm}/calendar"), json(&calendar_json())),
+        (format!("GET {base}/api/v1/bangumi"), json(&home_json())),
         (
-            format!("POST {bgm}/v0/search/subjects?limit=20&offset=0"),
-            json(SEARCH_PAGE_1),
+            format!("GET {base}/api/v1/bangumi/4111"),
+            json(DETAIL_FRIEREN),
         ),
         (
-            format!("POST {bgm}/v0/search/subjects?limit=20&offset=1"),
+            format!(
+                "GET {}",
+                bango_core::api::episodes_url(
+                    frieren_id,
+                    1,
+                    bango_core::api::EPISODES_PAGE_SIZE,
+                    Some(group_id)
+                )
+            ),
+            json(page_1),
+        ),
+        (
+            format!(
+                "GET {}",
+                bango_core::api::episodes_url(
+                    frieren_id,
+                    2,
+                    bango_core::api::EPISODES_PAGE_SIZE,
+                    Some(group_id)
+                )
+            ),
             err_response,
         ),
     ])));
 
     app.wait_for("葬送的芙莉莲").expect("home renders");
-    app.type_text("label:搜索番剧", "JOJO")
-        .expect("types query");
-    app.press_key("Enter").expect("submits search");
-    app.wait_for("飙马野郎 JOJO的奇妙冒险")
-        .expect("page 1 renders");
-    app.press("加载更多").expect("triggers page 2");
+    app.press("role:button[葬送的芙莉莲]")
+        .expect("opens detail");
+    app.wait_for("葬送的芙莉莲 - 28 [1080p]")
+        .expect("page 1 episode renders");
+    app.press("加载更多资源").expect("triggers page 2");
     app.wait_for("重试加载")
         .expect("load more failure offers retry while keeping page 1");
-    app.wait_for("飙马野郎 JOJO的奇妙冒险")
-        .expect("page 1 card stays visible");
+    app.wait_for("葬送的芙莉莲 - 28 [1080p]")
+        .expect("page 1 episode stays visible");
+}
+
+#[test]
+fn closing_main_window_hides_and_reopen_shows_it() {
+    let base = bango_core::api::BASE_URL;
+    let mut config = EngineConfig::new(Root::of::<bango_app::App>());
+    config.viewport = DESKTOP;
+    config.environment.os = nsh_core::platform::Os::MacOs;
+    config.network = Some(Arc::new(StubNetwork::new([(
+        format!("GET {base}/api/v1/bangumi"),
+        json(&home_json()),
+    )])));
+    let mut app = Headless::start(config).expect("the app starts headless");
+    app.wait_for("葬送的芙莉莲").expect("home renders");
+
+    let initial = app
+        .window_state("main")
+        .expect("window state")
+        .expect("main window exists");
+    assert!(initial.visible, "main window starts visible");
+
+    app.press_window_close("main").expect("closes main window");
+    assert!(!app.quit(), "explicit quit mode keeps app alive");
+    let hidden = app
+        .window_state("main")
+        .expect("window state")
+        .expect("main window remains mounted while hidden");
+    assert!(!hidden.visible, "closing main window hides it");
+
+    app.reopen().expect("reopens app");
+    let reopened = app
+        .window_state("main")
+        .expect("window state")
+        .expect("main window exists after reopen");
+    assert!(reopened.visible, "reopen shows main window again");
+    assert!(reopened.focused, "reopen focuses main window");
 }

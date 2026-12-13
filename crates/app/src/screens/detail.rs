@@ -1,4 +1,5 @@
-//! One bangumi's page: metadata from Bangumi.tv and BT releases from AnimeGarden.
+//! One bangumi's page: metadata, subtitle groups, and paginated episodes
+//! from Mikan Project (`https://mikanime.tv`).
 
 use bango_core::{
     ApiError, Bangumi, BangumiId, Episode, SubgroupId, download::subscription_folder_name,
@@ -22,12 +23,11 @@ use crate::{
 };
 
 #[derive(Clone, Copy)]
-struct DetailResources {
+struct DetailEpisodes {
     owner: Owner,
     episodes: Signal<Vec<Episode>>,
-    complete: Signal<bool>,
+    has_more: Signal<bool>,
     next_page: Signal<usize>,
-    used_title_fallback: Signal<bool>,
     loading: Signal<bool>,
     loading_more: Signal<bool>,
     error: Signal<Option<ApiError>>,
@@ -35,14 +35,13 @@ struct DetailResources {
     generation: Signal<u64>,
 }
 
-impl DetailResources {
+impl DetailEpisodes {
     fn new() -> Self {
         Self {
             owner: Owner::current(),
             episodes: signal(Vec::new()),
-            complete: signal(true),
+            has_more: signal(false),
             next_page: signal(1),
-            used_title_fallback: signal(false),
             loading: signal(false),
             loading_more: signal(false),
             error: signal(None),
@@ -56,9 +55,8 @@ impl DetailResources {
         batch(|| {
             self.generation.set(run_id);
             self.episodes.set(Vec::new());
-            self.complete.set(true);
+            self.has_more.set(false);
             self.next_page.set(1);
-            self.used_title_fallback.set(false);
             self.loading.set(true);
             self.loading_more.set(false);
             self.error.set(None);
@@ -77,21 +75,32 @@ pub fn page(state: AppState, id: BangumiId, preview: Option<BangumiPreview>) -> 
     let route_key = format!("detail-{}", id.get());
     let detail = resource(
         move || Some(id),
-        |id, _| async move { data::catalog::detail(id).await },
-    );
-    let res = DetailResources::new();
-    let resources_task = resource(
-        move || {
-            let bangumi = detail.get()?;
-            Some((bangumi.id, bangumi.title, bangumi.original_title))
-        },
-        move |(id, title, original_title), _| async move {
-            load_first_resources(id, title, original_title, res).await
+        move |id, _| async move {
+            let fetched = data::catalog::detail(id).await?;
+            state.observe_media_origin(fetched.origin);
+            Ok::<_, ApiError>(fetched.data)
         },
     );
     // The selected subtitle group: pre-selected from a subscription card if
-    // any, otherwise the first discovered fansub group until the user picks another.
+    // any, otherwise the first discovered group once detail loads.
     let group = signal(state.detail_initial_group(id));
+    let active_group = computed(move || {
+        let bangumi = detail.get()?;
+        let chosen = group.get();
+        chosen
+            .filter(|gid| bangumi.groups.iter().any(|g| g.id == *gid))
+            .or_else(|| bangumi.groups.first().map(|g| g.id))
+    });
+
+    let ep_state = DetailEpisodes::new();
+    let episodes_task = resource(
+        move || {
+            let bangumi = detail.get()?;
+            let selected = active_group.get()?;
+            Some((bangumi.id, selected))
+        },
+        move |(id, gid), _| async move { load_first_episodes(id, gid, ep_state).await },
+    );
 
     view()
         .size_full()
@@ -137,7 +146,14 @@ pub fn page(state: AppState, id: BangumiId, preview: Option<BangumiPreview>) -> 
                                 .flex_col()
                                 .gap_6()
                                 .child(overview(state, route_key.clone(), bangumi.clone()))
-                                .child(episodes_section(state, bangumi, group, res, resources_task))
+                                .child(episodes_section(
+                                    state,
+                                    bangumi,
+                                    group,
+                                    active_group,
+                                    ep_state,
+                                    episodes_task,
+                                ))
                                 .into_element()
                         })),
                 ),
@@ -145,85 +161,69 @@ pub fn page(state: AppState, id: BangumiId, preview: Option<BangumiPreview>) -> 
         )
 }
 
-async fn load_first_resources(
+async fn load_first_episodes(
     id: BangumiId,
-    title: String,
-    original_title: Option<String>,
-    res: DetailResources,
+    group_id: SubgroupId,
+    ep_state: DetailEpisodes,
 ) -> Result<(), ApiError> {
-    let run_id = res.begin();
-    let result =
-        data::catalog::bangumi_resources(id, &title, original_title.as_deref(), 1, false).await;
-    if !res.is_current(run_id) {
+    let run_id = ep_state.begin();
+    let result = data::catalog::episodes(id, 1, Some(group_id)).await;
+    if !ep_state.is_current(run_id) {
         return Ok(());
     }
     match result {
         Ok(page) => {
-            let mut deduped = Vec::with_capacity(page.episodes.len());
-            merge_episodes(&mut deduped, page.episodes);
+            let mut deduped = Vec::with_capacity(page.items.len());
+            merge_episodes(&mut deduped, page.items);
             batch(|| {
-                res.episodes.set(deduped);
-                res.complete.set(page.complete);
-                res.next_page.set(2);
-                res.used_title_fallback.set(page.used_title_fallback);
-                res.loading.set(false);
+                ep_state.episodes.set(deduped);
+                ep_state.has_more.set(page.has_more);
+                ep_state.next_page.set(2);
+                ep_state.loading.set(false);
             });
             Ok(())
         }
         Err(err) => {
             batch(|| {
-                res.error.set(Some(err.clone()));
-                res.loading.set(false);
+                ep_state.error.set(Some(err.clone()));
+                ep_state.loading.set(false);
             });
             Err(err)
         }
     }
 }
 
-fn load_more_resources(
-    id: BangumiId,
-    title: String,
-    original_title: Option<String>,
-    res: DetailResources,
-) {
-    if res.loading.get_untracked() || res.loading_more.get_untracked() {
+fn load_more_episodes(id: BangumiId, group_id: SubgroupId, ep_state: DetailEpisodes) {
+    if ep_state.loading.get_untracked() || ep_state.loading_more.get_untracked() {
         return;
     }
-    let run_id = res.generation.get_untracked();
-    let page_num = res.next_page.get_untracked();
-    let fallback = res.used_title_fallback.get_untracked();
+    let run_id = ep_state.generation.get_untracked();
+    let page_num = ep_state.next_page.get_untracked();
     batch(|| {
-        res.loading_more.set(true);
-        res.more_error.set(None);
+        ep_state.loading_more.set(true);
+        ep_state.more_error.set(None);
     });
-    res.owner.run(|| {
+    ep_state.owner.run(|| {
         spawn(async move {
-            let result = data::catalog::bangumi_resources(
-                id,
-                &title,
-                original_title.as_deref(),
-                page_num,
-                fallback,
-            )
-            .await;
-            if !res.is_current(run_id) {
+            let result = data::catalog::episodes(id, page_num, Some(group_id)).await;
+            if !ep_state.is_current(run_id) {
                 return;
             }
             match result {
                 Ok(page) => {
-                    let mut current = res.episodes.get_untracked();
-                    merge_episodes(&mut current, page.episodes);
+                    let mut current = ep_state.episodes.get_untracked();
+                    merge_episodes(&mut current, page.items);
                     batch(|| {
-                        res.episodes.set(current);
-                        res.complete.set(page.complete);
-                        res.next_page.set(page_num + 1);
-                        res.loading_more.set(false);
+                        ep_state.episodes.set(current);
+                        ep_state.has_more.set(page.has_more);
+                        ep_state.next_page.set(page_num + 1);
+                        ep_state.loading_more.set(false);
                     });
                 }
                 Err(err) => {
                     batch(|| {
-                        res.more_error.set(Some(err));
-                        res.loading_more.set(false);
+                        ep_state.more_error.set(Some(err));
+                        ep_state.loading_more.set(false);
                     });
                 }
             }
@@ -292,87 +292,79 @@ fn overview(state: AppState, route_key: String, bangumi: Bangumi) -> impl IntoEl
         )
 }
 
-/// Discovered subtitle groups from AnimeGarden resources, subscription controls,
-/// and filtered releases.
+/// Subtitle group tabs, subscription button, and paginated episodes.
 fn episodes_section(
     state: AppState,
     bangumi: Bangumi,
     group: Signal<Option<SubgroupId>>,
-    res: DetailResources,
-    resources_task: Resource<(), ApiError>,
+    active_group: Memo<Option<SubgroupId>>,
+    ep_state: DetailEpisodes,
+    episodes_task: Resource<(), ApiError>,
 ) -> impl IntoElement {
-    let groups = computed(move || bango_core::api::group_episodes_by_fansub(&res.episodes.get()));
-    let selected_group = move || {
-        let all = groups.get();
-        let chosen = group.get();
-        chosen
-            .filter(|id| all.iter().any(|g| g.id == *id))
-            .or_else(|| all.first().map(|g| g.id))
-    };
+    let groups = bangumi.groups;
+    if groups.is_empty() {
+        return ui::empty_state(
+            ui::IconName::Download,
+            "还没有找到资源",
+            "蜜柑计划暂未收录这部番剧的 BT 资源。",
+        )
+        .into_element();
+    }
 
     let id = bangumi.id;
     let title = bangumi.title.clone();
     let original_title = bangumi.original_title.clone();
     let cover = bangumi.cover_url.clone();
 
-    let header_row = dynamic(move || {
-        let all_groups = groups.get();
-        if all_groups.is_empty() {
-            return view().into_element();
-        }
-        let tabs = all_groups
-            .iter()
-            .map(|g| {
-                ui::tab(
-                    g.id.get().to_string(),
-                    format!("{}({})", g.name, g.episode_count),
-                )
-            })
-            .collect::<Vec<_>>();
-        let active = move || {
-            selected_group()
-                .map(|gid| SharedString::from(gid.get().to_string()))
-                .unwrap_or_default()
-        };
-        let on_select = move |gid: &str| group.set(gid.parse().ok().map(SubgroupId::new));
-        let title_for_sub = title.clone();
-        let orig_for_sub = original_title.clone();
-        let cover_for_sub = cover.clone();
+    let tabs = groups
+        .iter()
+        .map(|g| {
+            ui::tab(
+                g.id.get().to_string(),
+                format!("{}({})", g.name, g.episode_count),
+            )
+        })
+        .collect::<Vec<_>>();
+    let active = move || {
+        active_group
+            .get()
+            .map(|gid| SharedString::from(gid.get().to_string()))
+            .unwrap_or_default()
+    };
+    let on_select = move |gid: &str| group.set(gid.parse().ok().map(SubgroupId::new));
 
-        view()
-            .w_full()
-            .flex_row()
-            .items_center()
-            .justify_between()
-            .gap_3()
-            .child(view().flex_1().child(ui::tabs(tabs, active, on_select)))
-            .child(view().flex_shrink(0.0).child(dynamic(move || {
-                let Some(selected) = selected_group() else {
-                    return view().into_element();
-                };
-                let name = groups
-                    .get()
-                    .into_iter()
-                    .find(|g| g.id == selected)
-                    .map(|g| g.name)
-                    .unwrap_or_default();
-                subscribe_button(
-                    state,
-                    id,
-                    title_for_sub.clone(),
-                    orig_for_sub.clone(),
-                    cover_for_sub.clone(),
-                    selected,
-                    name,
-                )
-                .into_element()
-            })))
+    let groups_for_sub = groups.clone();
+    let title_for_sub = title.clone();
+    let header_row = view()
+        .w_full()
+        .flex_row()
+        .items_center()
+        .justify_between()
+        .gap_3()
+        .child(view().flex_1().child(ui::tabs(tabs, active, on_select)))
+        .child(view().flex_shrink(0.0).child(dynamic(move || {
+            let Some(selected) = active_group.get() else {
+                return view().into_element();
+            };
+            let name = groups_for_sub
+                .iter()
+                .find(|g| g.id == selected)
+                .map(|g| g.name.clone())
+                .unwrap_or_default();
+            subscribe_button(
+                state,
+                id,
+                title_for_sub.clone(),
+                original_title.clone(),
+                cover.clone(),
+                selected,
+                name,
+            )
             .into_element()
-    });
+        })));
 
-    let title_for_rows = bangumi.title.clone();
-    let title_for_more = bangumi.title;
-    let orig_for_more = bangumi.original_title;
+    let groups_for_rows = groups;
+    let title_for_rows = title;
 
     let panel = ui::card().gap(2.0).child(
         view()
@@ -380,68 +372,57 @@ fn episodes_section(
             .flex_col()
             .gap_2()
             .child(when(
-                move || res.used_title_fallback.get() && !res.episodes.with(Vec::is_empty),
-                || {
-                    text("按标题匹配资源")
-                        .text_xs()
-                        .text_color(move || theme().muted_foreground)
-                },
-            ))
-            .child(when(
-                move || res.loading.get() && res.episodes.with(Vec::is_empty),
+                move || ep_state.loading.get() && ep_state.episodes.with(Vec::is_empty),
                 || ui::skeleton_lines(6),
             ))
             .child(when(
-                move || res.error.get().is_some() && res.episodes.with(Vec::is_empty),
+                move || ep_state.error.get().is_some() && ep_state.episodes.with(Vec::is_empty),
                 move || {
                     error_card(
                         move || {
-                            res.error
+                            ep_state
+                                .error
                                 .get()
                                 .map(|error| error.to_string())
                                 .unwrap_or_default()
                         },
-                        move || resources_task.refetch(),
+                        move || episodes_task.refetch(),
                     )
                 },
             ))
             .child(when(
                 move || {
-                    !res.loading.get()
-                        && res.error.get().is_none()
-                        && res.episodes.with(Vec::is_empty)
+                    !ep_state.loading.get()
+                        && ep_state.error.get().is_none()
+                        && ep_state.episodes.with(Vec::is_empty)
                 },
                 || {
                     ui::empty_state(
                         ui::IconName::Download,
                         "还没有找到资源",
-                        "AnimeGarden 暂未收录这部番剧的 BT 资源。",
+                        "蜜柑计划暂未收录这部番剧的 BT 资源。",
                     )
                 },
             ))
             .child(when(
-                move || !res.episodes.with(Vec::is_empty),
+                move || !ep_state.episodes.with(Vec::is_empty),
                 move || {
+                    let groups_for_rows = groups_for_rows.clone();
                     let title_for_rows = title_for_rows.clone();
                     view().w_full().flex_col().gap_1().child(each(
-                        move || match selected_group() {
-                            Some(gid) => {
-                                bango_core::api::episodes_for_group(&res.episodes.get(), gid)
-                            }
-                            None => Vec::new(),
-                        },
+                        move || ep_state.episodes.get(),
                         episode_key,
                         move |episode, _| {
                             let title = title_for_rows.clone();
+                            let groups = groups_for_rows.clone();
                             let folder = move || {
-                                let Some(selected) = selected_group() else {
+                                let Some(selected) = active_group.get() else {
                                     return state.download_dir();
                                 };
                                 let name = groups
-                                    .get()
-                                    .into_iter()
+                                    .iter()
                                     .find(|g| g.id == selected)
-                                    .map(|g| g.name)
+                                    .map(|g| g.name.clone())
                                     .unwrap_or_default();
                                 state
                                     .download_dir()
@@ -456,13 +437,11 @@ fn episodes_section(
 
     let load_more_row = when(
         move || {
-            !res.loading.get()
-                && (!res.complete.get() || res.more_error.get().is_some())
-                && !res.episodes.with(Vec::is_empty)
+            !ep_state.loading.get()
+                && (ep_state.has_more.get() || ep_state.more_error.get().is_some())
+                && !ep_state.episodes.with(Vec::is_empty)
         },
         move || {
-            let title = title_for_more.clone();
-            let orig = orig_for_more.clone();
             view()
                 .w_full()
                 .flex_col()
@@ -470,10 +449,11 @@ fn episodes_section(
                 .gap_2()
                 .pt_2()
                 .child(when(
-                    move || res.more_error.get().is_some(),
+                    move || ep_state.more_error.get().is_some(),
                     move || {
                         text(move || {
-                            res.more_error
+                            ep_state
+                                .more_error
                                 .get()
                                 .map(|err| format!("加载更多失败：{err}"))
                                 .unwrap_or_default()
@@ -483,11 +463,9 @@ fn episodes_section(
                     },
                 ))
                 .child(dynamic(move || {
-                    let title = title.clone();
-                    let orig = orig.clone();
-                    let label = if res.loading_more.get() {
+                    let label = if ep_state.loading_more.get() {
                         "正在加载…"
-                    } else if res.more_error.get().is_some() {
+                    } else if ep_state.more_error.get().is_some() {
                         "重试加载"
                     } else {
                         "加载更多资源"
@@ -495,8 +473,12 @@ fn episodes_section(
                     ui::button(label)
                         .variant(ui::ButtonVariant::Outline)
                         .size(ui::ButtonSize::Sm)
-                        .disabled_when(move || res.loading_more.get())
-                        .on_press(move || load_more_resources(id, title.clone(), orig.clone(), res))
+                        .disabled_when(move || ep_state.loading_more.get())
+                        .on_press(move || {
+                            if let Some(gid) = active_group.get_untracked() {
+                                load_more_episodes(id, gid, ep_state);
+                            }
+                        })
                 }))
         },
     );
@@ -508,6 +490,7 @@ fn episodes_section(
         .child(header_row)
         .child(panel)
         .child(load_more_row)
+        .into_element()
 }
 
 /// The page's loading state: shows instant preview poster/title during Hero
@@ -549,9 +532,7 @@ fn loading_view(
 }
 
 fn poster_box(state: AppState, route_key: String, cover_url: Option<&str>) -> impl IntoElement {
-    let resolved = cover_url
-        .map(bango_core::api::thumbnail_url)
-        .filter(|u| !u.is_empty());
+    let resolved = cover_url.map(str::trim).filter(|u| !u.is_empty());
     let frame = view()
         .w(px(tokens::detail_cover_width()))
         .h(px(tokens::detail_cover_height()))
@@ -571,7 +552,14 @@ fn poster_box(state: AppState, route_key: String, cover_url: Option<&str>) -> im
             }
         });
     match resolved {
-        Some(url) => frame.child(image(url).size_full().object_fit(ResizeMode::Cover)),
+        Some(url) => {
+            let raw = url.to_owned();
+            frame.child(
+                image(move || state.thumbnail_url(&raw))
+                    .size_full()
+                    .object_fit(ResizeMode::Cover),
+            )
+        }
         None => frame.child(crate::components::bangumi_card::poster_placeholder()),
     }
 }

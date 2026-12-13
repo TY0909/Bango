@@ -189,9 +189,17 @@ pub fn hero_overlay(state: AppState) -> impl IntoElement {
             poster = match flight
                 .cover_url
                 .as_deref()
-                .map(bango_core::api::thumbnail_url)
+                .map(str::trim)
+                .filter(|u| !u.is_empty())
             {
-                Some(url) => poster.child(image(url).size_full().object_fit(ResizeMode::Cover)),
+                Some(url) => {
+                    let raw = url.to_owned();
+                    poster.child(
+                        image(move || state.thumbnail_url(&raw))
+                            .size_full()
+                            .object_fit(ResizeMode::Cover),
+                    )
+                }
                 None => poster.child(
                     ui::icon(ui::IconName::List)
                         .size(ui::IconSize::Md)

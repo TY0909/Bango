@@ -1,6 +1,7 @@
-//! The home page: the season in progress, organized by weekday starting on today.
+//! The home page: the season in progress, organized by weekday starting on today,
+//! plus a dedicated theatrical movie tab.
 
-use bango_core::{ApiError, Bangumi, Weekday};
+use bango_core::{ApiError, Bangumi, BangumiKind, Weekday};
 use nsh_core::geometry::px;
 use nsh_core::prelude::*;
 
@@ -15,13 +16,69 @@ use crate::{
     ui::tokens,
 };
 
+/// Active filter tab on the home listing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum HomeTab {
+    Day(Weekday),
+    Movie,
+}
+
+impl HomeTab {
+    const ALL: [Self; 8] = [
+        Self::Day(Weekday::Mon),
+        Self::Day(Weekday::Tue),
+        Self::Day(Weekday::Wed),
+        Self::Day(Weekday::Thu),
+        Self::Day(Weekday::Fri),
+        Self::Day(Weekday::Sat),
+        Self::Day(Weekday::Sun),
+        Self::Movie,
+    ];
+
+    const fn key(self) -> &'static str {
+        match self {
+            Self::Day(day) => day.key(),
+            Self::Movie => "movie",
+        }
+    }
+
+    const fn label(self) -> &'static str {
+        match self {
+            Self::Day(day) => day.short_label(),
+            Self::Movie => "剧场版",
+        }
+    }
+
+    fn from_key(key: &str) -> Option<Self> {
+        match key {
+            "movie" => Some(Self::Movie),
+            _ => Weekday::from_key(key).map(Self::Day),
+        }
+    }
+
+    fn matches(self, bangumi: &Bangumi) -> bool {
+        match self {
+            // Mikan tags movies with `星期日`; keep them isolated under 剧场版.
+            Self::Day(day) => {
+                bangumi.kind != BangumiKind::Movie && bangumi.broadcast_day == Some(day)
+            }
+            Self::Movie => bangumi.kind == BangumiKind::Movie,
+        }
+    }
+}
+
 /// The season in progress, with its loading, error and empty states.
 pub fn page(state: AppState) -> impl IntoElement {
     let home = resource(
         || Some(()),
-        |_, _| async move { data::catalog::home().await },
+        move |_, _| async move {
+            let fetched = data::catalog::home().await?;
+            state.observe_media_origin(fetched.origin);
+            state.record_home_season(&fetched.data);
+            Ok(fetched.data)
+        },
     );
-    let active_day = signal(Weekday::today());
+    let active_tab = signal(HomeTab::Day(Weekday::today()));
     scroll().size_full().w_full().child(
         view().w_full().items_center().p_6().child(
             view()
@@ -29,7 +86,7 @@ pub fn page(state: AppState) -> impl IntoElement {
                 .max_w(px(tokens::grid_max()))
                 .gap_6()
                 .flex_col()
-                .child(content(state, home, active_day)),
+                .child(content(state, home, active_tab)),
         ),
     )
 }
@@ -38,7 +95,7 @@ pub fn page(state: AppState) -> impl IntoElement {
 fn content(
     state: AppState,
     home: Resource<Vec<Bangumi>, ApiError>,
-    active_day: Signal<Weekday>,
+    active_tab: Signal<HomeTab>,
 ) -> impl IntoElement {
     view()
         .flex_col()
@@ -73,37 +130,37 @@ fn content(
         .child(when(
             move || home.get().is_some_and(|items| !items.is_empty()),
             move || {
-                let tabs = Weekday::ALL
+                let tabs = HomeTab::ALL
                     .iter()
-                    .map(|day| ui::tab(day.key(), day.short_label()))
+                    .map(|tab| ui::tab(tab.key(), tab.label()))
                     .collect();
                 view()
                     .flex_col()
                     .gap_4()
                     .child(view().flex_row().child(ui::tabs(
                         tabs,
-                        move || SharedString::from(active_day.get().key()),
+                        move || SharedString::from(active_tab.get().key()),
                         move |key| {
-                            if let Some(day) = Weekday::from_key(key) {
-                                active_day.set(day);
+                            if let Some(tab) = HomeTab::from_key(key) {
+                                active_tab.set(tab);
                             }
                         },
                     )))
                     .child(dynamic(move || {
-                        let day = active_day.get();
+                        let tab = active_tab.get();
                         let items = home
                             .get()
                             .unwrap_or_default()
                             .into_iter()
-                            .filter(|bangumi| bangumi.broadcast_day == Some(day))
+                            .filter(|bangumi| tab.matches(bangumi))
                             .collect::<Vec<_>>();
                         if items.is_empty() {
-                            return ui::empty_state(
-                                ui::IconName::List,
-                                "这一天没有新番",
-                                "换一个日期看看其他新番。",
-                            )
-                            .into_element();
+                            let (title, detail) = match tab {
+                                HomeTab::Movie => ("当前没有剧场版", "本季暂未收录剧场版作品。"),
+                                HomeTab::Day(_) => ("这一天没有新番", "换一个日期看看其他新番。"),
+                            };
+                            return ui::empty_state(ui::IconName::List, title, detail)
+                                .into_element();
                         }
                         grid(state, items).into_element()
                     }))

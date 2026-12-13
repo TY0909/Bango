@@ -1,12 +1,15 @@
 //! A bangumi's poster card: cover, title and what the listing knows.
 
-use bango_core::{Bangumi, BangumiKind, api::thumbnail_url, download::updated_label};
+use bango_core::{Bangumi, BangumiKind, download::updated_label};
 use nsh_base::theme;
 use nsh_core::element::{FontWeight, ResizeMode};
 use nsh_core::geometry::px;
 use nsh_core::prelude::*;
 
-use crate::ui::{self, tokens};
+use crate::{
+    shell::AppState,
+    ui::{self, tokens},
+};
 
 /// Display context for a poster card so views like weekday filters can omit
 /// redundant metadata.
@@ -149,13 +152,22 @@ fn poster_cover_ref(cover_url: Option<&str>, cover_ref: Option<&ElementRef>) -> 
     if let Some(handle) = cover_ref {
         frame = frame.element_ref(handle);
     }
-    match cover_url {
-        Some(url) => frame.child(
-            image(thumbnail_url(url))
+    match cover_url.map(str::trim).filter(|u| !u.is_empty()) {
+        Some(url) => {
+            let raw = url.to_owned();
+            let app_state = use_context::<AppState>();
+            frame.child(
+                image(move || {
+                    let origin = app_state
+                        .map(|s| s.media_origin())
+                        .unwrap_or(bango_core::api::BASE_URL);
+                    bango_core::api::thumbnail_url_for_origin(&raw, origin)
+                })
                 .size_full()
                 .object_fit(ResizeMode::Cover)
                 .fade_duration(tokens::motion_base()),
-        ),
+            )
+        }
         None => frame.child(poster_placeholder()),
     }
 }

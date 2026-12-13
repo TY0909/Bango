@@ -1,35 +1,189 @@
-//! Catalog metadata (Bangumi.tv) and BT resource aggregation (AnimeGarden).
+//! Mikan Project (`https://mikanime.tv`) catalog endpoints, wire DTOs, and
+//! pure domain mappers.
 //!
 //! Everything here is pure functions over strings and domain models; the app
-//! executes the HTTP requests via NSH's `fetch` so `bango-core` stays free of
+//! executes HTTP requests via NSH's `fetch` so `bango-core` stays free of
 //! transport and UI dependencies.
 
-mod bgm;
-mod garden;
+mod dto;
+mod mapper;
+mod season_html;
 
 use std::fmt;
 
-pub use bgm::{
-    BangumiSearchPage, calendar_url, detail_url, parse_calendar, parse_detail, parse_search,
-    search_request_body, search_url, thumbnail_url,
-};
-pub use garden::{
-    GARDEN_PAGE_SIZE, ResourcePage, episodes_for_group, format_byte_size, group_episodes_by_fansub,
-    parse_resources_page, subject_resources_url, title_resources_url,
+use crate::{
+    model::{BangumiId, SubgroupId},
+    season::Season,
 };
 
-/// Bangumi.tv API root.
-pub const BGM_BASE_URL: &str = "https://api.bgm.tv";
+pub use mapper::{EpisodePage, parse_detail, parse_episodes, parse_episodes_page, parse_home};
+pub use season_html::parse_season_cover_flow;
 
-/// AnimeGarden API root.
-pub const GARDEN_BASE_URL: &str = "https://api.animes.garden";
+/// Mikan Project domestic API and web root.
+pub const BASE_URL: &str = "https://mikanime.tv";
 
-/// User-Agent sent to Bangumi.tv API requests, as required by its API guidelines.
-pub const BGM_USER_AGENT: &str = concat!(
-    "Bango/",
-    env!("CARGO_PKG_VERSION"),
-    " (https://github.com/TY0909/Bango)"
-);
+/// Mikan Project international origin, reached directly from overseas IPs
+/// when `mikanime.tv` redirects across origins.
+pub const MIRROR_BASE_URL: &str = "https://mikanani.me";
+
+/// Default page size requested from `/api/v1/bangumi/{id}/episodes`.
+pub const EPISODES_PAGE_SIZE: usize = 50;
+
+/// The current season's home listing (`GET /api/v1/bangumi`).
+pub fn home_url() -> String {
+    format!("{BASE_URL}/api/v1/bangumi")
+}
+
+/// One bangumi's metadata and subtitle groups (`GET /api/v1/bangumi/{id}`).
+pub fn detail_url(id: BangumiId) -> String {
+    format!("{BASE_URL}/api/v1/bangumi/{}", id.get())
+}
+
+/// One page of a bangumi's episodes, optionally filtered to a subtitle group.
+pub fn episodes_url(
+    id: BangumiId,
+    page: usize,
+    page_size: usize,
+    group: Option<SubgroupId>,
+) -> String {
+    let mut url = format!(
+        "{BASE_URL}/api/v1/bangumi/{}/episodes?page={page}&pageSize={page_size}",
+        id.get()
+    );
+    if let Some(group) = group {
+        url.push_str(&format!("&subtitleGroupId={}", group.get()));
+    }
+    url
+}
+
+/// Mikan seasonal cover-flow HTML endpoint used to backfill missed seasons.
+pub fn season_html_url(season: Season) -> String {
+    format!(
+        "{BASE_URL}/Home/BangumiCoverFlowByDayOfWeek?year={}&seasonStr={}",
+        season.year(),
+        encode_query(season.name().short_label())
+    )
+}
+
+/// Detects which Mikan origin a resolved URL points to (`mikanime.tv` in
+/// China or `mikanani.me` overseas).
+pub fn origin_from_url(url: &str) -> Option<&'static str> {
+    let trimmed = url.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    for (origin, canonical) in [
+        ("https://mikanani.me", MIRROR_BASE_URL),
+        ("http://mikanani.me", MIRROR_BASE_URL),
+        ("https://mikanime.tv", BASE_URL),
+        ("http://mikanime.tv", BASE_URL),
+    ] {
+        if let Some(rest) = lower.strip_prefix(origin)
+            && (rest.is_empty() || rest.starts_with('/') || rest.starts_with('?'))
+        {
+            return Some(canonical);
+        }
+    }
+    None
+}
+
+/// Joins a catalog path (`/images/a.jpg`) to [`BASE_URL`] and rewrites legacy
+/// `mikanani.me` or plaintext `http://mikanime.tv` URLs to `https://mikanime.tv`.
+pub fn absolute_url(path: &str) -> String {
+    absolute_url_for_origin(path, BASE_URL)
+}
+
+/// Joins a catalog path (`/images/a.jpg`) to `origin` and rewrites any
+/// `mikanime.tv` / `mikanani.me` origin to `origin` while preserving path case.
+pub fn absolute_url_for_origin(path: &str, origin: &str) -> String {
+    let origin = origin.trim_end_matches('/');
+    let trimmed = path.trim();
+    if let Some(rest) = strip_mikan_origin(trimmed) {
+        return if rest.is_empty() {
+            origin.to_owned()
+        } else if rest.starts_with('/') {
+            format!("{origin}{rest}")
+        } else {
+            format!("{origin}/{rest}")
+        };
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if lower.starts_with("https://") || lower.starts_with("http://") {
+        trimmed.to_owned()
+    } else if lower.starts_with("//") {
+        format!("https:{trimmed}")
+    } else if trimmed.starts_with('/') {
+        format!("{origin}{trimmed}")
+    } else if trimmed.is_empty() {
+        String::new()
+    } else {
+        format!("{origin}/{trimmed}")
+    }
+}
+
+/// Extracts a clean relative `/images/...` path for compact local storage.
+pub fn relative_cover_path(url: &str) -> Option<String> {
+    let trimmed = url.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let without_query = trimmed.split_once('?').map_or(trimmed, |(b, _)| b).trim();
+    if without_query.is_empty() {
+        return None;
+    }
+    if let Some(rest) = strip_mikan_origin(without_query) {
+        if rest.is_empty() {
+            return None;
+        }
+        return Some(if rest.starts_with('/') {
+            rest.to_owned()
+        } else {
+            format!("/{rest}")
+        });
+    }
+    Some(without_query.to_owned())
+}
+
+/// Rewrites a Mikan cover image URL into its lightweight portrait WebP
+/// thumbnail (`400×560`), leaving third-party URLs unchanged.
+pub fn thumbnail_url(url: &str) -> String {
+    thumbnail_url_for_origin(url, BASE_URL)
+}
+
+/// Rewrites a Mikan cover image URL against `origin` into its lightweight
+/// portrait WebP thumbnail (`400×560`), preserving path case.
+pub fn thumbnail_url_for_origin(url: &str, origin: &str) -> String {
+    let origin = origin.trim_end_matches('/');
+    let normalized = absolute_url_for_origin(url, origin);
+    if normalized.is_empty() {
+        return String::new();
+    }
+    let base = normalized
+        .split_once('?')
+        .map_or(normalized.as_str(), |(b, _)| b);
+    if let Some(rest) = strip_mikan_origin(base)
+        && rest.starts_with("/images/")
+    {
+        format!("{origin}{rest}?format=webp&width=400&height=560")
+    } else {
+        normalized
+    }
+}
+
+fn strip_mikan_origin(url: &str) -> Option<&str> {
+    let lower = url.to_ascii_lowercase();
+    for origin in [
+        "https://mikanime.tv",
+        "http://mikanime.tv",
+        "https://mikanani.me",
+        "http://mikanani.me",
+    ] {
+        if let Some(rest) = lower.strip_prefix(origin)
+            && (rest.is_empty() || rest.starts_with('/'))
+        {
+            return Some(&url[origin.len()..]);
+        }
+    }
+    None
+}
 
 /// Percent-encodes one query parameter value.
 pub(crate) fn encode_query(value: &str) -> String {
@@ -52,7 +206,7 @@ pub enum ApiError {
     Status(u16),
     /// The request never completed: offline, DNS, a broken connection.
     Network(String),
-    /// The response was not the JSON the app expected.
+    /// The response was not the JSON or HTML the app expected.
     Decode(String),
 }
 

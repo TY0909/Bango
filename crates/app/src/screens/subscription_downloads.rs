@@ -91,10 +91,11 @@ fn cover_poster(
     route_key: String,
     subscription: &Subscription,
 ) -> impl IntoElement {
-    let cover_url = subscription
+    let raw_cover = subscription
         .cover_url
         .as_deref()
-        .map(bango_core::api::thumbnail_url);
+        .map(str::trim)
+        .filter(|u| !u.is_empty());
     let poster = view()
         .w(px(tokens::detail_cover_width()))
         .h(px(tokens::detail_cover_height()))
@@ -112,14 +113,17 @@ fn cover_poster(
             } else {
                 1.0_f32
             }
-        })
-        .when_some(cover_url, |frame, url| {
-            frame.child(image(url).size_full().object_fit(ResizeMode::Cover))
         });
-    if subscription.cover_url.is_none() {
-        poster.child(crate::components::bangumi_card::poster_placeholder())
-    } else {
-        poster
+    match raw_cover {
+        Some(url) => {
+            let raw = url.to_owned();
+            poster.child(
+                image(move || state.thumbnail_url(&raw))
+                    .size_full()
+                    .object_fit(ResizeMode::Cover),
+            )
+        }
+        None => poster.child(crate::components::bangumi_card::poster_placeholder()),
     }
 }
 

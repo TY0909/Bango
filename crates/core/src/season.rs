@@ -4,7 +4,7 @@
 use std::fmt;
 
 /// The four seasons a year's anime works are grouped into.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum SeasonName {
     /// January to March.
     Winter,
@@ -28,6 +28,27 @@ impl SeasonName {
         }
     }
 
+    /// The 1-based season index within a year (`1` = Winter .. `4` = Autumn).
+    pub const fn number(self) -> u8 {
+        match self {
+            Self::Winter => 1,
+            Self::Spring => 2,
+            Self::Summer => 3,
+            Self::Autumn => 4,
+        }
+    }
+
+    /// Parses a 1-based season index (`1` = Winter .. `4` = Autumn).
+    pub const fn from_number(number: u8) -> Option<Self> {
+        match number {
+            1 => Some(Self::Winter),
+            2 => Some(Self::Spring),
+            3 => Some(Self::Summer),
+            4 => Some(Self::Autumn),
+            _ => None,
+        }
+    }
+
     /// The season before this one.
     pub const fn previous(self) -> Self {
         match self {
@@ -35,6 +56,16 @@ impl SeasonName {
             Self::Spring => Self::Winter,
             Self::Summer => Self::Spring,
             Self::Autumn => Self::Summer,
+        }
+    }
+
+    /// The season after this one.
+    pub const fn next(self) -> Self {
+        match self {
+            Self::Winter => Self::Spring,
+            Self::Spring => Self::Summer,
+            Self::Summer => Self::Autumn,
+            Self::Autumn => Self::Winter,
         }
     }
 
@@ -87,7 +118,7 @@ impl fmt::Display for SeasonName {
 }
 
 /// A year and a season pair for seasonal catalog queries.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Season {
     year: i32,
     name: SeasonName,
@@ -104,6 +135,22 @@ impl Season {
         SeasonName::of_month(month).map(|name| Self { year, name })
     }
 
+    /// Builds a season from `(year, 1..=4)`.
+    pub const fn from_year_number(year: i32, number: u8) -> Option<Self> {
+        match SeasonName::from_number(number) {
+            Some(name) => Some(Self { year, name }),
+            None => None,
+        }
+    }
+
+    /// The current season in the user's local timezone.
+    pub fn current() -> Self {
+        use chrono::Datelike;
+        let now = chrono::Local::now();
+        Self::from_year_month(now.year(), now.month() as u8)
+            .unwrap_or_else(|| Self::new(now.year(), SeasonName::Winter))
+    }
+
     /// The year.
     pub const fn year(self) -> i32 {
         self.year
@@ -112,6 +159,11 @@ impl Season {
     /// The season within the year.
     pub const fn name(self) -> SeasonName {
         self.name
+    }
+
+    /// The 1-based season index (`1` = Winter .. `4` = Autumn).
+    pub const fn number(self) -> u8 {
+        self.name.number()
     }
 
     /// The season before this one, across a year boundary when needed.
@@ -132,6 +184,28 @@ impl Season {
             SeasonName::Autumn => Self {
                 year: self.year,
                 name: SeasonName::Summer,
+            },
+        }
+    }
+
+    /// The season after this one, across a year boundary when needed.
+    pub const fn next(self) -> Self {
+        match self.name {
+            SeasonName::Winter => Self {
+                year: self.year,
+                name: SeasonName::Spring,
+            },
+            SeasonName::Spring => Self {
+                year: self.year,
+                name: SeasonName::Summer,
+            },
+            SeasonName::Summer => Self {
+                year: self.year,
+                name: SeasonName::Autumn,
+            },
+            SeasonName::Autumn => Self {
+                year: self.year + 1,
+                name: SeasonName::Winter,
             },
         }
     }
@@ -165,5 +239,35 @@ mod tests {
         let prev = winter.previous();
         assert_eq!(prev, Season::new(2025, SeasonName::Autumn));
         assert_eq!(prev.label(), "2025 秋");
+        assert_eq!(prev.next(), winter);
+        assert_eq!(SeasonName::Autumn.next(), SeasonName::Winter);
+    }
+
+    #[test]
+    fn orders_seasons_and_roundtrips_numbers() {
+        let mut list = [
+            Season::new(2026, SeasonName::Autumn),
+            Season::new(2025, SeasonName::Autumn),
+            Season::new(2026, SeasonName::Winter),
+            Season::new(2026, SeasonName::Spring),
+        ];
+        list.sort();
+        assert_eq!(
+            list,
+            [
+                Season::new(2025, SeasonName::Autumn),
+                Season::new(2026, SeasonName::Winter),
+                Season::new(2026, SeasonName::Spring),
+                Season::new(2026, SeasonName::Autumn),
+            ]
+        );
+        for n in 1..=4 {
+            let s = Season::from_year_number(2026, n).expect("valid number");
+            assert_eq!(s.number(), n);
+        }
+        assert_eq!(Season::from_year_number(2026, 0), None);
+        assert_eq!(Season::from_year_number(2026, 5), None);
+        let cur = Season::current();
+        assert!(cur.year() >= 2024);
     }
 }

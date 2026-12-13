@@ -5,6 +5,7 @@
 //! so `bango-core` stays clean and decoupled from any UI framework.
 
 pub mod api;
+pub mod catalog;
 pub mod download;
 pub mod model;
 pub mod release;
@@ -14,6 +15,7 @@ pub mod settings;
 pub mod subscriptions;
 
 pub use api::ApiError;
+pub use catalog::{CatalogEntry, CatalogIndex};
 pub use download::{TaskState, TaskView};
 pub use model::{Bangumi, BangumiId, BangumiKind, Episode, SubgroupId, SubtitleGroup, Weekday};
 pub use search::{merge_bangumi, merge_episodes};

@@ -57,16 +57,12 @@ impl fmt::Display for SubgroupId {
     }
 }
 
-/// Fallback subgroup id used for AnimeGarden resources without a named fansub.
-pub const UNGROUPED_SUBGROUP_ID: SubgroupId = SubgroupId::new(0);
-
-/// Display label for [`UNGROUPED_SUBGROUP_ID`].
-pub const UNGROUPED_SUBGROUP_NAME: &str = "其他发布者";
-
 /// What kind of work a bangumi is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum BangumiKind {
     /// A TV series.
+    #[default]
     Tv,
     /// A theatrical film.
     Movie,

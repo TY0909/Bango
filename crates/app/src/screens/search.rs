@@ -1,82 +1,37 @@
-//! Search: Bangumi.tv anime subject search with user-triggered pagination.
+//! Search: instant local search across the bundled historical Mikan seed,
+//! persisted seasonal deltas, and the live current season.
 
-use bango_core::{ApiError, Bangumi, merge_bangumi};
+use bango_core::Bangumi;
 use nsh_base::theme;
-use nsh_core::element::{FontWeight, Owner};
+use nsh_core::element::FontWeight;
 use nsh_core::geometry::px;
 use nsh_core::prelude::*;
 
 use crate::{
     components::{
-        bangumi_card::{CardMetaOptions, bangumi_card_hero, poster_grid, skeleton_card},
-        error_card::error_card,
+        bangumi_card::{CardMetaOptions, bangumi_card_hero, poster_grid},
         search_box::search_box,
     },
-    data,
     shell::AppState,
     ui,
     ui::tokens,
 };
 
-/// Live search state for one search screen instance.
-#[derive(Clone, Copy)]
-struct SearchSignals {
-    owner: Owner,
-    items: Signal<Vec<Bangumi>>,
-    total: Signal<usize>,
-    next_offset: Signal<usize>,
-    has_more: Signal<bool>,
-    loading_first: Signal<bool>,
-    loading_more: Signal<bool>,
-    error: Signal<Option<ApiError>>,
-    more_error: Signal<Option<ApiError>>,
-    generation: Signal<u64>,
-}
-
-impl SearchSignals {
-    fn new() -> Self {
-        Self {
-            owner: Owner::current(),
-            items: signal(Vec::new()),
-            total: signal(0),
-            next_offset: signal(0),
-            has_more: signal(false),
-            loading_first: signal(false),
-            loading_more: signal(false),
-            error: signal(None),
-            more_error: signal(None),
-            generation: signal(0),
-        }
-    }
-
-    fn begin(&self) -> u64 {
-        let run_id = self.generation.get_untracked().wrapping_add(1);
-        batch(|| {
-            self.generation.set(run_id);
-            self.items.set(Vec::new());
-            self.total.set(0);
-            self.next_offset.set(0);
-            self.has_more.set(false);
-            self.loading_first.set(true);
-            self.loading_more.set(false);
-            self.error.set(None);
-            self.more_error.set(None);
-        });
-        run_id
-    }
-
-    fn is_current(&self, run_id: u64) -> bool {
-        self.generation.get_untracked() == run_id
-    }
-}
+const LOCAL_PAGE_SIZE: usize = 40;
 
 /// The search results page under a pinned header with a search field.
 pub fn page(state: AppState) -> impl IntoElement {
-    let sigs = SearchSignals::new();
-    let task = resource(
-        move || state.search(),
-        move |query, _| async move { run_first_page(query, sigs).await },
-    );
+    let visible_limit = signal(LOCAL_PAGE_SIZE);
+    effect(move || {
+        let _ = state.search();
+        visible_limit.set(LOCAL_PAGE_SIZE);
+    });
+    let matches = computed(move || {
+        state
+            .search()
+            .map(|query| state.search_catalog(&query))
+            .unwrap_or_default()
+    });
 
     let header_center = view().w_80().flex_shrink(0.0).child(search_box(state));
     view()
@@ -96,116 +51,23 @@ pub fn page(state: AppState) -> impl IntoElement {
                         .max_w(px(tokens::grid_max()))
                         .gap_6()
                         .flex_col()
-                        .child(content(state, sigs, task)),
+                        .child(content(state, matches, visible_limit)),
                 ),
             ),
         )
 }
 
-async fn run_first_page(query: SharedString, sigs: SearchSignals) -> Result<(), ApiError> {
-    let run_id = sigs.begin();
-    let result = data::catalog::search_bangumi(&query, 0).await;
-    if !sigs.is_current(run_id) {
-        return Ok(());
-    }
-    match result {
-        Ok(page) => {
-            let fetched_len = page.items.len();
-            let next_offset = page.offset + fetched_len;
-            let has_more = fetched_len > 0 && next_offset < page.total;
-            batch(|| {
-                sigs.items.set(page.items);
-                sigs.total.set(page.total);
-                sigs.next_offset.set(next_offset);
-                sigs.has_more.set(has_more);
-                sigs.loading_first.set(false);
-            });
-            Ok(())
-        }
-        Err(err) => {
-            batch(|| {
-                sigs.error.set(Some(err.clone()));
-                sigs.loading_first.set(false);
-            });
-            Err(err)
-        }
-    }
-}
-
-fn load_more(state: AppState, sigs: SearchSignals) {
-    if sigs.loading_first.get_untracked() || sigs.loading_more.get_untracked() {
-        return;
-    }
-    let Some(query) = state.search() else {
-        return;
-    };
-    let run_id = sigs.generation.get_untracked();
-    let offset = sigs.next_offset.get_untracked();
-    batch(|| {
-        sigs.loading_more.set(true);
-        sigs.more_error.set(None);
-    });
-    sigs.owner.run(|| {
-        spawn(async move {
-            let result = data::catalog::search_bangumi(&query, offset).await;
-            if !sigs.is_current(run_id) {
-                return;
-            }
-            match result {
-                Ok(page) => {
-                    let fetched_len = page.items.len();
-                    let next_offset = offset + fetched_len;
-                    let has_more = fetched_len > 0 && next_offset < page.total;
-                    let mut current = sigs.items.get_untracked();
-                    merge_bangumi(&mut current, page.items);
-                    batch(|| {
-                        sigs.items.set(current);
-                        sigs.total.set(page.total);
-                        sigs.next_offset.set(next_offset);
-                        sigs.has_more.set(has_more);
-                        sigs.loading_more.set(false);
-                    });
-                }
-                Err(err) => {
-                    batch(|| {
-                        sigs.more_error.set(Some(err));
-                        sigs.loading_more.set(false);
-                    });
-                }
-            }
-        });
-    });
-}
-
-fn content(state: AppState, sigs: SearchSignals, task: Resource<(), ApiError>) -> impl IntoElement {
+fn content(
+    state: AppState,
+    matches: Memo<Vec<Bangumi>>,
+    visible_limit: Signal<usize>,
+) -> impl IntoElement {
     view()
         .w_full()
         .flex_col()
         .gap_4()
         .child(when(
-            move || sigs.loading_first.get(),
-            || poster_grid().children((0..8).map(|_| skeleton_card())),
-        ))
-        .child(when(
-            move || sigs.error.get().is_some(),
-            move || {
-                error_card(
-                    move || {
-                        sigs.error
-                            .get()
-                            .map(|error| error.to_string())
-                            .unwrap_or_default()
-                    },
-                    move || task.refetch(),
-                )
-            },
-        ))
-        .child(when(
-            move || {
-                !sigs.loading_first.get()
-                    && sigs.error.get().is_none()
-                    && sigs.items.with(Vec::is_empty)
-            },
+            move || matches.with(Vec::is_empty),
             || {
                 ui::empty_state(
                     ui::IconName::Search,
@@ -215,12 +77,22 @@ fn content(state: AppState, sigs: SearchSignals, task: Resource<(), ApiError>) -
             },
         ))
         .child(when(
-            move || !sigs.loading_first.get() && !sigs.items.with(Vec::is_empty),
-            move || results_section(state, sigs),
+            move || !matches.with(Vec::is_empty),
+            move || results_section(state, matches, visible_limit),
         ))
 }
 
-fn results_section(state: AppState, sigs: SearchSignals) -> impl IntoElement {
+fn results_section(
+    state: AppState,
+    matches: Memo<Vec<Bangumi>>,
+    visible_limit: Signal<usize>,
+) -> impl IntoElement {
+    let visible_items = computed(move || {
+        let all = matches.get();
+        let limit = visible_limit.get().min(all.len());
+        all.into_iter().take(limit).collect::<Vec<_>>()
+    });
+
     view()
         .w_full()
         .flex_col()
@@ -233,12 +105,12 @@ fn results_section(state: AppState, sigs: SearchSignals) -> impl IntoElement {
                 .justify_between()
                 .child(
                     text(move || {
-                        let loaded = sigs.items.with(Vec::len);
-                        let total = sigs.total.get();
-                        if sigs.has_more.get() && total > loaded {
-                            format!("搜索结果（{loaded} / {total}）")
+                        let total = matches.with(Vec::len);
+                        let shown = visible_limit.get().min(total);
+                        if shown < total {
+                            format!("搜索结果（{shown} / {total}）")
                         } else {
-                            format!("搜索结果（{loaded}）")
+                            format!("搜索结果（{total}）")
                         }
                     })
                     .text_sm()
@@ -247,7 +119,7 @@ fn results_section(state: AppState, sigs: SearchSignals) -> impl IntoElement {
                 ),
         )
         .child(poster_grid().child(each(
-            move || sigs.items.get(),
+            move || visible_items.get(),
             |bangumi: &Bangumi| bangumi.id,
             move |bangumi, _| {
                 let item = bangumi.get_untracked();
@@ -270,46 +142,17 @@ fn results_section(state: AppState, sigs: SearchSignals) -> impl IntoElement {
                 )
             },
         )))
-        .child(load_more_footer(state, sigs))
-}
-
-fn load_more_footer(state: AppState, sigs: SearchSignals) -> impl IntoElement {
-    when(
-        move || sigs.has_more.get() || sigs.more_error.get().is_some(),
-        move || {
-            view()
-                .w_full()
-                .flex_col()
-                .items_center()
-                .gap_3()
-                .py_4()
-                .child(when(
-                    move || sigs.more_error.get().is_some(),
-                    move || {
-                        text(move || {
-                            sigs.more_error
-                                .get()
-                                .map(|err| format!("加载更多失败：{err}"))
-                                .unwrap_or_default()
-                        })
-                        .text_xs()
-                        .text_color(move || theme().destructive)
-                    },
-                ))
-                .child(dynamic(move || {
-                    let label = if sigs.loading_more.get() {
-                        "正在加载…"
-                    } else if sigs.more_error.get().is_some() {
-                        "重试加载"
-                    } else {
-                        "加载更多"
-                    };
-                    ui::button(label)
+        .child(when(
+            move || matches.with(Vec::len) > visible_limit.get(),
+            move || {
+                view().w_full().items_center().py_4().child(
+                    ui::button("加载更多")
                         .variant(ui::ButtonVariant::Outline)
                         .size(ui::ButtonSize::Sm)
-                        .disabled_when(move || sigs.loading_more.get())
-                        .on_press(move || load_more(state, sigs))
-                }))
-        },
-    )
+                        .on_press(move || {
+                            visible_limit.update(|limit| *limit += LOCAL_PAGE_SIZE);
+                        }),
+                )
+            },
+        ))
 }

@@ -17,7 +17,7 @@ use crate::{
 };
 
 /// The version of the document [`encode`] writes.
-pub const VERSION: u32 = 2;
+pub const VERSION: u32 = 3;
 
 /// How a subscription decides which new episodes to download automatically.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -72,8 +72,7 @@ pub struct Subscription {
     pub bangumi_id: BangumiId,
     /// Its title, kept so the subscriptions page needn't fetch it again.
     pub bangumi_title: String,
-    /// Its original title when distinct, used for fallback title search on
-    /// older works without a Bangumi subject link in AnimeGarden.
+    /// Its original title when distinct, kept for display and search matching.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub original_title: Option<String>,
     /// Its cover, when the listing had one.
@@ -127,7 +126,7 @@ impl Subscription {
         }
     }
 
-    /// Attaches the bangumi's original title for AnimeGarden fallback queries.
+    /// Attaches the bangumi's original title.
     pub fn with_original_title(mut self, original_title: Option<String>) -> Self {
         self.original_title = original_title;
         self
@@ -473,49 +472,19 @@ pub fn encode(subscriptions: &Subscriptions) -> Result<String, serde_json::Error
     serde_json::to_string(&document)
 }
 
-/// Result of inspecting a persisted subscriptions JSON document.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum DecodedSubscriptions {
-    /// Current v2 Bangumi + AnimeGarden subscriptions.
-    Current(Subscriptions),
-    /// Legacy v1 Mikan subscriptions (carrying whether the document held any entries).
-    LegacyV1 {
-        /// Whether any v1 subscription entries existed.
-        had_entries: bool,
-    },
-}
-
-/// Inspects a persisted subscriptions JSON document, distinguishing legacy v1
-/// Mikan data from current v2 data and rejecting unknown future versions.
-pub fn decode_document(json: &str) -> Result<DecodedSubscriptions, serde_json::Error> {
+/// Reads a v3 subscriptions document, rejecting unknown or legacy versions so
+/// the caller backs them up as unreadable instead of mixing schemas.
+pub fn decode(json: &str) -> Result<Subscriptions, serde_json::Error> {
     let document: Document = serde_json::from_str(json)?;
-    if document.version > VERSION {
+    if document.version != VERSION {
         return Err(serde::de::Error::custom(format!(
-            "subscriptions from version {} (this app reads up to {VERSION})",
+            "subscriptions from version {} (this app reads version {VERSION})",
             document.version
         )));
     }
-    if document.version == 1 {
-        return Ok(DecodedSubscriptions::LegacyV1 {
-            had_entries: !document.subscriptions.is_empty(),
-        });
-    }
-    Ok(DecodedSubscriptions::Current(Subscriptions {
+    Ok(Subscriptions {
         entries: document.subscriptions,
-    }))
-}
-
-/// Reads a current v2 subscriptions document written by [`encode`].
-///
-/// Legacy v1 documents or documents from a newer version return `Err` so the
-/// caller archives them instead of mixing incompatible IDs.
-pub fn decode(json: &str) -> Result<Subscriptions, serde_json::Error> {
-    match decode_document(json)? {
-        DecodedSubscriptions::Current(subscriptions) => Ok(subscriptions),
-        DecodedSubscriptions::LegacyV1 { .. } => Err(serde::de::Error::custom(
-            "legacy v1 Mikan subscriptions require backup migration",
-        )),
-    }
+    })
 }
 
 #[cfg(test)]
@@ -556,36 +525,22 @@ mod tests {
     }
 
     #[test]
-    fn archives_legacy_v1_and_migrates_auto_download_mode_in_v2() {
-        let v1_non_empty = r#"{
-          "version": 1,
+    fn rejects_unsupported_subscription_versions_and_resolves_auto_modes() {
+        for unsupported in [0, 1, 2, 99] {
+            let doc = format!(r#"{{"version":{unsupported},"subscriptions":[]}}"#);
+            assert!(
+                decode(&doc).is_err(),
+                "expected version {unsupported} to be rejected"
+            );
+        }
+
+        let v3 = r#"{
+          "version": 3,
           "subscriptions": [
             {
               "bangumi_id": 1,
               "bangumi_title": "A",
-              "group_id": 10,
-              "group_name": "G1"
-            }
-          ]
-        }"#;
-        assert_eq!(
-            decode_document(v1_non_empty).expect("inspects v1"),
-            DecodedSubscriptions::LegacyV1 { had_entries: true }
-        );
-        assert!(decode(v1_non_empty).is_err());
-
-        let v1_empty = r#"{"version":1,"subscriptions":[]}"#;
-        assert_eq!(
-            decode_document(v1_empty).expect("inspects empty v1"),
-            DecodedSubscriptions::LegacyV1 { had_entries: false }
-        );
-
-        let v2_legacy_fields = r#"{
-          "version": 2,
-          "subscriptions": [
-            {
-              "bangumi_id": 1,
-              "bangumi_title": "A",
+              "cover_url": "https://mikanime.tv/images/Bangumi/a.jpg",
               "group_id": 10,
               "group_name": "G1",
               "auto_download": true,
@@ -597,14 +552,23 @@ mod tests {
               "group_id": 20,
               "group_name": "G2",
               "auto_download": false
+            },
+            {
+              "bangumi_id": 3,
+              "bangumi_title": "C",
+              "group_id": 30,
+              "group_name": "G3",
+              "auto_download_mode": "disabled"
             }
           ]
         }"#;
-        let decoded = decode(v2_legacy_fields).expect("decodes v2");
+        let decoded = decode(v3).expect("decodes v3");
         let s1 = decoded.get(BangumiId::new(1), SubgroupId::new(10)).unwrap();
         let s2 = decoded.get(BangumiId::new(2), SubgroupId::new(20)).unwrap();
+        let s3 = decoded.get(BangumiId::new(3), SubgroupId::new(30)).unwrap();
         assert_eq!(s1.effective_mode(), AutoDownloadMode::Custom);
         assert_eq!(s2.effective_mode(), AutoDownloadMode::Inherit);
+        assert_eq!(s3.effective_mode(), AutoDownloadMode::Disabled);
 
         let global_off = AutoDownloadPrefs {
             enabled: false,
@@ -612,12 +576,14 @@ mod tests {
         };
         assert!(s1.is_auto_active(&global_off));
         assert!(!s2.is_auto_active(&global_off));
+        assert!(!s3.is_auto_active(&global_off));
 
         let global_on = AutoDownloadPrefs {
             enabled: true,
             ..Default::default()
         };
         assert!(s2.is_auto_active(&global_on));
+        assert!(!s3.is_auto_active(&global_on));
     }
 
     #[test]

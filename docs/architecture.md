@@ -21,9 +21,11 @@ NSH 本身分三层,应用只写最上面一层:
 ```
 crates/
 ├── core/        bango-core:纯 Rust,不依赖 NSH
+│   ├── data/        内置蜜柑历史番剧底库快照 (`mikan_catalog.json`)
 │   ├── model.rs     领域模型(番剧、字幕组、剧集、星期)
 │   ├── season.rs    季度计算与数据源的季度命名
-│   └── api/         端点 URL、DTO、映射(纯函数,带测试)
+│   ├── catalog.rs   本地番剧索引(底库 + `catalog.delta` 合并与本地检索)
+│   └── api/         蜜柑 (`mikanime.tv`) 端点 URL、DTO、HTML 解析与映射(纯函数,带测试)
 └── app/         唯一依赖 nsh-* 的 crate
     ├── lib.rs       根组件 App、#[native_module]
     ├── main.rs      cargo run 的桌面入口
@@ -76,11 +78,12 @@ screens ──▶ shell ──▶ ui ──▶ nsh_base ──▶ nsh-core
   番剧详情,取消订阅是卡片上的独立小动作。
 - 设置是**一个**键 `settings`(外观 + 下载目录),与订阅一样带版本号、
   读不懂时另存 `settings.broken`。
-- 订阅是**一个**键 `subscriptions`,值是带版本号(`version: 2`)的 JSON 文档
-  (`bango-core::subscriptions` 负责编解码,纯函数可单测)。
-- 检测到旧版 Mikan 订阅(`version: 1`)时原样备份到 `subscriptions.v1.mikan.bak`
-  并升级为空的 v2 文档(非空时弹窗提示重新订阅);读到读不懂的文档时复制到
-  `subscriptions.broken` 再以空集运行,绝不静默覆盖(旧文档可能是新版本或损坏)。
+- 订阅是**一个**键 `subscriptions`,值是带版本号(`version: 3`)的 JSON 文档
+  (`bango-core::subscriptions` 负责编解码,纯函数可单测),读到不匹配版本或无法解析的
+  文档时复制到 `subscriptions.broken` 再以空集运行,绝不静默覆盖。
+- 本地番剧目录采用「内置历史底库 (`crates/core/data/mikan_catalog.json`) + `Storage` 增量层 (`catalog.delta`)」:
+  首页当季刷新与跨季自动补齐只将与底库有差异的新增/更新条目写入 `catalog.delta`,
+  读不懂时另存 `catalog.delta.broken`;若存储配额写满则降级为仅内存有效,不影响设置/订阅/下载历史。
 - 写入失败(配额、设备拒绝)用 toast 说明;内存里的状态已经是新的,
   下一次成功写入会覆盖。
 
@@ -97,13 +100,13 @@ screens ──▶ shell ──▶ ui ──▶ nsh_base ──▶ nsh-core
 ## 搜索
 
 - 搜索是**推入的页面**(`Route::Search`),`AppState` 只存 query;关掉页面即清空 query,
-  不保留结果。结果页顶部复用共享二级页顶栏加搜索框,以番剧为核心直接请求 Bangumi.tv
-  `POST /v0/search/subjects`(`limit = 20`),不自动并发扫页,当仍有剩余条目时底部由用户点击
-  「加载更多」按需请求下一页并按 `BangumiId` 去重;加载更多失败时保留已有番剧卡片并提供重试。
-- 所有 BT 资源全部绑定到具体番剧详情页,按 AnimeGarden `subject={id}` 拉取并按 `fansub`
-  聚类展示(无归属 `subjectId` 的老番自动回退到标题 + 动画类型检索);资源跨页合并去重在
-  `bango-core::search` 完成(按磁力哈希或标题+时间去重)。
-- 请求用 `no-cache`,Bangumi.tv 请求统一附带规范 `User-Agent`。
+  不保留结果。结果页顶部复用共享二级页顶栏加搜索框,直接对本地 `CatalogIndex`(内置历史底库 +
+  `catalog.delta` 增量层 + 当季实时条目)做多关键词与原名模糊检索(无在线搜索兜底),
+  在结果较多时由用户点击「加载更多」按页展开本地结果。
+- 番剧详情与字幕组剧集直接请求 `https://mikanime.tv/api/v1/bangumi/{id}` 与
+  `/episodes`,按所选字幕组分页拉取并由 `bango-core::search` 按磁力哈希或标题+时间去重。
+- 请求统一使用 `https://mikanime.tv` 并在映射层将返回里的 `mikanani.me` 链接改写为
+  `mikanime.tv`,配合 `Cache-Control: no-cache`。
 
 ## 导航
 
@@ -191,9 +194,11 @@ DISPLAY=:99 import -window root /tmp/shot.png
 
 ## 数据层
 
-- 端点 URL、线上 JSON 的形状(DTO)与映射都在 `bango-core/src/api/`(`bgm.rs` 对接
-  Bangumi.tv 番剧元数据,`garden.rs` 对接 AnimeGarden 多源 BT 资源),全部是字符串进、
-  领域类型出的纯函数,用固定 fixture 单测。
+- 端点 URL、线上 JSON/HTML 的形状(DTO)与映射都在 `bango-core/src/api/`(对接蜜柑计划
+  `https://mikanime.tv`),全部是字符串进、领域类型出的纯函数,用固定 fixture 单测。
+- `crates/core/data/mikan_catalog.json` 由 `scripts/fetch_mikan_catalog.py` 一次性抓取生成,
+  作为随二进制打入的只读历史底库;运行时由 `bango-core::catalog::CatalogIndex` 与 `Storage`
+  中的 `catalog.delta` 合并检索。
 - `app/src/data/` 只负责"发请求":用 `nsh_core::prelude::fetch` 拿字节,
   检查状态码,交给 mapper。它没有自己的解析逻辑。
 - 页面用 `resource` 持有结果:加载中、错误、空、有数据四种状态都在

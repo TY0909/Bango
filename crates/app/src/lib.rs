@@ -6,7 +6,7 @@
 //! import, kept so the root can be embedded later without restructuring.
 
 use nsh_core::desktop::{QuitMode, WindowAttributes};
-use nsh_core::element::desktop::{current_window, set_quit_mode, window as app_window};
+use nsh_core::element::desktop::{current_window, on_reopen, set_quit_mode, window as app_window};
 use nsh_core::prelude::*;
 
 mod components;
@@ -37,6 +37,7 @@ pub fn App() -> impl IntoElement {
     });
     provide_context(state);
     set_quit_mode(QuitMode::Explicit);
+    on_reopen(shell::show_main_window);
 
     // The system hands the app files, links and later launches; they go to
     // the download engine wherever the app is.
