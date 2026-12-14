@@ -10,13 +10,11 @@ pub mod subscription_dialogs;
 pub mod subscription_downloads;
 pub mod subscriptions;
 
-use nsh_core::geometry::px;
 use nsh_core::prelude::*;
 
 use crate::{
     shell::{AppState, downloads_trigger},
     ui,
-    ui::tokens,
 };
 
 /// The pinned header of a secondary page: back, optional home, and the
@@ -67,15 +65,7 @@ fn secondary_header_slots(
     if let Some(home) = on_home {
         left = left.child(ui::icon_button(ui::IconName::Home, "回到主页").on_press(home));
     }
-    let mut row = view()
-        .w_full()
-        .min_h(px(tokens::topbar_min()))
-        .px_4()
-        .py_2()
-        .flex_row()
-        .items_center()
-        .gap_3()
-        .child(left);
+    let mut row = ui::toolbar().child(left);
     if let Some(center) = center {
         row = row.child(center);
     }

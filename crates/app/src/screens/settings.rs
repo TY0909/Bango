@@ -10,7 +10,6 @@ use bango_core::{
     AppearanceMode, LanguagePref, ResolutionPref,
     settings::{UPLOAD_LIMIT_PRESETS, upload_limit_from_key, upload_limit_key},
 };
-use nsh_base::theme;
 use nsh_core::file_dialog::OpenDialog;
 use nsh_core::prelude::*;
 
@@ -53,12 +52,7 @@ fn row(label: &'static str, control: impl IntoElement) -> impl IntoElement {
         .flex_row()
         .items_center()
         .gap_4()
-        .child(
-            text(label)
-                .text_sm()
-                .flex_1()
-                .text_color(move || theme().foreground),
-        )
+        .child(ui::text(label).flex_1())
         .child(view().flex_row().child(control))
 }
 
@@ -111,9 +105,9 @@ fn auto_download(state: AppState) -> impl IntoElement {
         .child(when(
             move || !state.auto_download_prefs().enabled,
             || {
-                text("开启后将按全局偏好自动下载「跟随全局」订阅的新剧集。")
-                    .text_xs()
-                    .text_color(move || theme().muted_foreground)
+                ui::text("开启后将按全局偏好自动下载「跟随全局」订阅的新剧集。")
+                    .size(ui::TextSize::Xs)
+                    .tone(ui::TextTone::Muted)
             },
         ))
         .child(when(
@@ -153,9 +147,9 @@ fn auto_download(state: AppState) -> impl IntoElement {
                         ),
                     ))
                     .child(
-                        text(move || state.auto_download_prefs().explanation())
-                            .text_xs()
-                            .text_color(move || theme().muted_foreground),
+                        ui::text(move || state.auto_download_prefs().explanation())
+                            .size(ui::TextSize::Xs)
+                            .tone(ui::TextTone::Muted),
                     )
             },
         ))
@@ -174,9 +168,9 @@ fn downloads(state: AppState) -> impl IntoElement {
                 .on_press(move || choose_folder(state)),
         ))
         .child(
-            text(move || state.download_dir().display().to_string())
-                .text_xs()
-                .text_color(move || theme().muted_foreground),
+            ui::text(move || state.download_dir().display().to_string())
+                .size(ui::TextSize::Xs)
+                .tone(ui::TextTone::Muted),
         )
 }
 
@@ -199,9 +193,9 @@ fn upload_limit(state: AppState) -> impl IntoElement {
             ),
         ))
         .child(
-            text("下载完成后保持做种，可按需限制上传速率。")
-                .text_xs()
-                .text_color(move || theme().muted_foreground),
+            ui::text("下载完成后保持做种，可按需限制上传速率。")
+                .size(ui::TextSize::Xs)
+                .tone(ui::TextTone::Muted),
         )
 }
 
@@ -223,12 +217,12 @@ fn data(state: AppState) -> impl IntoElement {
                 }),
         ))
         .child(
-            text(move || match dir.clone() {
+            ui::text(move || match dir.clone() {
                 Some(dir) => dir.display().to_string(),
                 None => "这个平台没有数据目录".to_owned(),
             })
-            .text_xs()
-            .text_color(move || theme().muted_foreground),
+            .size(ui::TextSize::Xs)
+            .tone(ui::TextTone::Muted),
         )
 }
 
@@ -301,7 +295,7 @@ fn update_status_detail(state: AppState) -> impl IntoElement {
                 .flex_col()
                 .gap_1p5()
                 .child(
-                    text(move || match state.update_status() {
+                    ui::text(move || match state.update_status() {
                         UpdateStatus::Idle => String::new(),
                         UpdateStatus::Checking => "正在检查新版本…".to_owned(),
                         UpdateStatus::UpToDate => "当前已是最新版本".to_owned(),
@@ -319,11 +313,11 @@ fn update_status_detail(state: AppState) -> impl IntoElement {
                         }
                         UpdateStatus::Error(error) => format!("更新失败：{error}"),
                     })
-                    .text_xs()
-                    .text_color(move || match state.update_status() {
-                        UpdateStatus::Available(_) => theme().primary,
-                        UpdateStatus::Error(_) => theme().destructive,
-                        _ => theme().muted_foreground,
+                    .size(ui::TextSize::Xs)
+                    .tone_live(move || match state.update_status() {
+                        UpdateStatus::Available(_) => ui::TextTone::Primary,
+                        UpdateStatus::Error(_) => ui::TextTone::Danger,
+                        _ => ui::TextTone::Muted,
                     }),
                 )
                 .child(when(

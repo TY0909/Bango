@@ -5,14 +5,11 @@
 //! components are reviewed here, in light and dark, before features use
 //! them.
 
-use nsh_base::theme;
-use nsh_core::element::FontWeight;
-use nsh_core::geometry::px;
 use nsh_core::prelude::*;
 
 use bango_core::{Bangumi, BangumiId, BangumiKind, SubgroupId, SubtitleGroup, Weekday};
 
-use crate::{shell::AppState, ui, ui::tokens};
+use crate::{shell::AppState, ui};
 
 /// Local interactive demo state owned solely by the development gallery.
 #[derive(Clone, Copy)]
@@ -54,15 +51,14 @@ pub fn page(state: AppState) -> impl IntoElement {
         .child(
             scroll().flex_1().w_full().child(
                 view().w_full().items_center().p_6().child(
-                    view()
-                        .w_full()
-                        .max_w(px(tokens::grid_max()))
+                    ui::page_container()
                         .gap_8()
-                        .flex_col()
                         .child(intro(demo))
+                        .child(typography())
                         .child(buttons(demo))
                         .child(inputs(demo))
                         .child(selection(demo))
+                        .child(posters(demo))
                         .child(badges())
                         .child(rows())
                         .child(overlays(demo))
@@ -82,15 +78,12 @@ fn intro(demo: GalleryDemo) -> impl IntoElement {
         .flex_col()
         .gap_2()
         .child(
-            text("每个控件在浅色与深色下的变体、尺寸和状态。新增控件先在这里评审,再给功能使用。")
-                .text_sm()
-                .text_color(move || theme().muted_foreground),
+            ui::text(
+                "每个控件在浅色与深色下的变体、尺寸和状态。新增控件先在这里评审,再给功能使用。",
+            )
+            .tone(ui::TextTone::Muted),
         )
-        .child(
-            text(move || format!("交互 {}", demo.presses.get()))
-                .text_sm()
-                .text_color(move || theme().muted_foreground),
-        )
+        .child(ui::text(move || format!("交互 {}", demo.presses.get())).tone(ui::TextTone::Muted))
 }
 
 /// A titled section of the gallery.
@@ -98,8 +91,72 @@ fn section(title: &'static str, body: impl IntoElement) -> impl IntoElement {
     view()
         .flex_col()
         .gap_3()
-        .child(text(title).text_base().font_weight(FontWeight::SEMIBOLD))
+        .child(
+            ui::text(title)
+                .size(ui::TextSize::Base)
+                .weight(ui::TextWeight::Semibold),
+        )
         .child(body)
+}
+
+/// Typography tones, sizes, and weights.
+fn typography() -> impl IntoElement {
+    section(
+        "文字与语义色",
+        ui::card()
+            .gap(8.0)
+            .child(
+                ui::text("页面主标题 (Xl · Semibold)")
+                    .size(ui::TextSize::Xl)
+                    .weight(ui::TextWeight::Semibold),
+            )
+            .child(ui::text("正文默认样式 (Sm · Default)"))
+            .child(
+                ui::text("次要说明文字 (Xs · Muted)")
+                    .size(ui::TextSize::Xs)
+                    .tone(ui::TextTone::Muted),
+            )
+            .child(
+                view()
+                    .flex_row()
+                    .flex_wrap()
+                    .gap_4()
+                    .child(ui::text("强调 (Primary)").tone(ui::TextTone::Primary))
+                    .child(ui::text("成功 (Success)").tone(ui::TextTone::Success))
+                    .child(ui::text("警示 (Danger)").tone(ui::TextTone::Danger)),
+            ),
+    )
+}
+
+/// Poster frames, placeholders, badges, and interactive poster cards.
+fn posters(demo: GalleryDemo) -> impl IntoElement {
+    section(
+        "海报与交互卡片",
+        ui::card().gap(16.0).child(
+            view()
+                .flex_row()
+                .flex_wrap()
+                .items_start()
+                .gap_4()
+                .child(
+                    view().w_44().child(
+                        ui::interactive_card("示例海报卡片")
+                            .on_press(move || demo.presses.update(|n| *n += 1))
+                            .child(
+                                ui::poster(ui::PosterSize::Card)
+                                    .badge(|| Some(("已订阅".to_owned(), ui::BadgeTone::Neutral))),
+                            )
+                            .child(ui::card_title("无封面占位海报卡片")),
+                    ),
+                )
+                .child(ui::poster(ui::PosterSize::Detail))
+                .child(
+                    view()
+                        .w_44()
+                        .child(ui::poster(ui::PosterSize::Card).skeleton(true)),
+                ),
+        ),
+    )
 }
 
 /// Buttons: variants, sizes, icons and states.
@@ -173,9 +230,9 @@ fn inputs(demo: GalleryDemo) -> impl IntoElement {
             .child(
                 // Bound, not read once: a value read in the component body
                 // would describe the first render forever.
-                text(move || text_or_empty(demo))
-                    .text_xs()
-                    .text_color(move || theme().muted_foreground),
+                ui::text(move || text_or_empty(demo))
+                    .size(ui::TextSize::Xs)
+                    .tone(ui::TextTone::Muted),
             ),
     )
 }
@@ -206,11 +263,7 @@ fn selection(demo: GalleryDemo) -> impl IntoElement {
                         "自动下载新一集",
                         move |on| demo.switch_on.set(on),
                     ))
-                    .child(
-                        text("自动下载新一集")
-                            .text_sm()
-                            .text_color(move || theme().foreground),
-                    ),
+                    .child(ui::text("自动下载新一集")),
             )
             .child(ui::separator())
             .child(ui::checkbox(
@@ -235,9 +288,9 @@ fn selection(demo: GalleryDemo) -> impl IntoElement {
                         move |value| demo.select_value.set(SharedString::from(value.to_owned())),
                     )))
                     .child(
-                        text(move || format!("当前选择:{}", demo.select_value.get()))
-                            .text_xs()
-                            .text_color(move || theme().muted_foreground),
+                        ui::text(move || format!("当前选择:{}", demo.select_value.get()))
+                            .size(ui::TextSize::Xs)
+                            .tone(ui::TextTone::Muted),
                     ),
             )
             .child(ui::separator())
@@ -251,9 +304,9 @@ fn selection(demo: GalleryDemo) -> impl IntoElement {
                 move |id| demo.tab.set(SharedString::from(id.to_owned())),
             ))
             .child(
-                text(move || format!("当前分类:{}", demo.tab.get()))
-                    .text_xs()
-                    .text_color(move || theme().muted_foreground),
+                ui::text(move || format!("当前分类:{}", demo.tab.get()))
+                    .size(ui::TextSize::Xs)
+                    .tone(ui::TextTone::Muted),
             ),
     )
 }
@@ -267,20 +320,20 @@ fn overlays(demo: GalleryDemo) -> impl IntoElement {
         .child(ui::icon_button(ui::IconName::Search, "搜索").tooltip("在搜索页查找番剧"))
         .child(ui::icon_button(ui::IconName::Download, "下载中心").tooltip("打开下载中心"))
         .child(
-            text("指针停在图标上,或用 Tab 移来焦点")
-                .text_xs()
-                .text_color(move || theme().muted_foreground),
+            ui::text("指针停在图标上,或用 Tab 移来焦点")
+                .size(ui::TextSize::Xs)
+                .tone(ui::TextTone::Muted),
         );
     let popover_row = ui::popover(
         ui::button("筛选").variant(ui::ButtonVariant::Outline),
         view()
             .flex_col()
             .gap_2()
-            .child(text("按季度筛选").text_sm())
+            .child(ui::text("按季度筛选"))
             .child(
-                text("浮层由 nsh_base 定位、翻转,Escape 关闭。")
-                    .text_xs()
-                    .text_color(move || theme().muted_foreground),
+                ui::text("浮层由 nsh_base 定位、翻转,Escape 关闭。")
+                    .size(ui::TextSize::Xs)
+                    .tone(ui::TextTone::Muted),
             ),
     );
     let menu_row = view()
@@ -302,7 +355,7 @@ fn overlays(demo: GalleryDemo) -> impl IntoElement {
                 }),
         )
         .child(
-            text(move || {
+            ui::text(move || {
                 let choice = demo.menu_choice.get();
                 if choice.is_empty() {
                     "当前选择:(无)".to_owned()
@@ -310,8 +363,8 @@ fn overlays(demo: GalleryDemo) -> impl IntoElement {
                     format!("当前选择:{choice}")
                 }
             })
-            .text_xs()
-            .text_color(move || theme().muted_foreground),
+            .size(ui::TextSize::Xs)
+            .tone(ui::TextTone::Muted),
         );
     section(
         "浮层",
@@ -368,9 +421,9 @@ fn toasts_section(state: AppState) -> impl IntoElement {
                         .on_press(move || state.toasts().show("已复制磁力链接")),
                 )
                 .child(
-                    text("3 秒后自动消失,指针悬停可暂停。")
-                        .text_xs()
-                        .text_color(move || theme().muted_foreground),
+                    ui::text("3 秒后自动消失,指针悬停可暂停。")
+                        .size(ui::TextSize::Xs)
+                        .tone(ui::TextTone::Muted),
                 ),
         ),
     )
@@ -480,21 +533,17 @@ fn domain() -> impl IntoElement {
                 .flex_row()
                 .items_center()
                 .gap_2()
-                .child(
-                    text(bangumi.title.clone())
-                        .text_sm()
-                        .font_weight(FontWeight::SEMIBOLD),
-                )
+                .child(ui::text(bangumi.title.clone()).weight(ui::TextWeight::Semibold))
                 .child(ui::badge(bangumi.kind.label(), ui::BadgeTone::Outline))
                 .child(
-                    text(
+                    ui::text(
                         bangumi
                             .broadcast_day
                             .map(|day| day.label())
                             .unwrap_or_default(),
                     )
-                    .text_xs()
-                    .text_color(move || theme().muted_foreground),
+                    .size(ui::TextSize::Xs)
+                    .tone(ui::TextTone::Muted),
                 ),
         )
         .child(ui::separator());
@@ -504,18 +553,15 @@ fn domain() -> impl IntoElement {
                 .flex_col()
                 .gap_1()
                 .child(
-                    text(group.name.clone())
-                        .text_xs()
-                        .text_color(move || theme().muted_foreground),
+                    ui::text(group.name.clone())
+                        .size(ui::TextSize::Xs)
+                        .tone(ui::TextTone::Muted),
                 )
-                .child(
-                    text(format!(
-                        "{} 话 · {}",
-                        group.episode_count,
-                        group.latest_published_at.as_deref().unwrap_or("")
-                    ))
-                    .text_sm(),
-                ),
+                .child(ui::text(format!(
+                    "{} 话 · {}",
+                    group.episode_count,
+                    group.latest_published_at.as_deref().unwrap_or("")
+                ))),
         );
     }
     section("领域数据", card)

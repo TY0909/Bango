@@ -2,13 +2,10 @@
 //! card cleanly to fill the viewport while flying the cover image into the
 //! destination page's large poster slot, and reverses on dismissal.
 
-use nsh_base::theme;
 use nsh_core::TransformKind;
-use nsh_core::element::ResizeMode;
-use nsh_core::geometry::px;
 use nsh_core::prelude::*;
 
-use crate::{shell::AppState, ui, ui::tokens};
+use crate::{shell::AppState, ui};
 
 /// Measured box coordinates in root-window points.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -76,12 +73,13 @@ pub struct HeroFlight {
 /// Computes the exact destination poster rectangle inside `detail.rs` and
 /// `subscription_downloads.rs` for a window of width `viewport_width`.
 pub fn compute_detail_poster_rect(viewport_width: f32) -> HeroRect {
+    let (topbar_min, grid_max, cover_width, cover_height) = ui::detail_poster_layout_metrics();
     compute_detail_poster_rect_with_metrics(
         viewport_width,
-        tokens::topbar_min(),
-        tokens::grid_max(),
-        tokens::detail_cover_width(),
-        tokens::detail_cover_height(),
+        topbar_min,
+        grid_max,
+        cover_width,
+        cover_height,
     )
 }
 
@@ -142,15 +140,7 @@ pub fn hero_overlay(state: AppState) -> impl IntoElement {
                 }
             };
 
-            let expanding_surface = view()
-                .absolute()
-                .top_0()
-                .left_0()
-                .w(px(ww))
-                .h(px(wh))
-                .origin_top_left()
-                .rounded(tokens::radius_card())
-                .bg(move || theme().background)
+            let expanding_surface = ui::hero_backdrop(ww, wh)
                 .bind_translate_x(&p.interpolate(&[0.0, 1.0], &[flight.from.x, 0.0]))
                 .bind_translate_y(&p.interpolate(&[0.0, 1.0], &[flight.from.y, 0.0]))
                 .bind_transform(
@@ -171,43 +161,17 @@ pub fn hero_overlay(state: AppState) -> impl IntoElement {
                 HeroDirection::Exit => p.interpolate(&[0.0, 0.12, 1.0], &[0.0, 1.0, 1.0]),
             };
 
-            let mut poster = view()
-                .absolute()
-                .top_0()
-                .left_0()
-                .w(px(dw))
-                .h(px(dh))
-                .origin_top_left()
-                .rounded(tokens::radius_card())
-                .border_1()
-                .border_color(move || theme().border)
-                .overflow_hidden()
-                .items_center()
-                .justify_center()
-                .bg(move || theme().muted);
-
-            poster = match flight
+            let src = flight
                 .cover_url
                 .as_deref()
                 .map(str::trim)
                 .filter(|u| !u.is_empty())
-            {
-                Some(url) => {
+                .map(|url| -> Box<dyn Fn() -> String> {
                     let raw = url.to_owned();
-                    poster.child(
-                        image(move || state.thumbnail_url(&raw))
-                            .size_full()
-                            .object_fit(ResizeMode::Cover),
-                    )
-                }
-                None => poster.child(
-                    ui::icon(ui::IconName::List)
-                        .size(ui::IconSize::Md)
-                        .tone(ui::IconTone::Muted),
-                ),
-            };
+                    Box::new(move || state.thumbnail_url(&raw))
+                });
 
-            let flying_poster = poster
+            let flying_poster = ui::hero_poster(dw, dh, src)
                 .bind_translate_x(&p.interpolate(&[0.0, 1.0], &[flight.from.x, flight.to.x]))
                 .bind_translate_y(&p.interpolate(&[0.0, 1.0], &[flight.from.y, flight.to.y]))
                 .bind_transform(

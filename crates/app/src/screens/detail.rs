@@ -5,9 +5,7 @@ use bango_core::{
     ApiError, Bangumi, BangumiId, Episode, SubgroupId, download::subscription_folder_name,
     merge_episodes,
 };
-use nsh_base::theme;
-use nsh_core::element::{FontWeight, Owner, ResizeMode};
-use nsh_core::geometry::px;
+use nsh_core::element::Owner;
 use nsh_core::prelude::*;
 
 use crate::{
@@ -19,7 +17,6 @@ use crate::{
     data,
     shell::{AppState, BangumiPreview},
     ui,
-    ui::tokens,
 };
 
 #[derive(Clone, Copy)]
@@ -113,11 +110,8 @@ pub fn page(state: AppState, id: BangumiId, preview: Option<BangumiPreview>) -> 
         .child(
             scroll().flex_1().w_full().child(
                 view().w_full().items_center().p_6().child(
-                    view()
-                        .w_full()
-                        .max_w(px(tokens::grid_max()))
+                    ui::page_container()
                         .gap_6()
-                        .flex_col()
                         .child(when(move || detail.loading() && detail.get().is_none(), {
                             let loading_key = route_key.clone();
                             let preview = preview.clone();
@@ -257,9 +251,9 @@ fn overview(state: AppState, route_key: String, bangumi: Bangumi) -> impl IntoEl
     }
     if !day.is_empty() {
         meta = meta.child(
-            text(day)
-                .text_xs()
-                .text_color(move || theme().muted_foreground),
+            ui::text(day)
+                .size(ui::TextSize::Xs)
+                .tone(ui::TextTone::Muted),
         );
     }
     view()
@@ -273,21 +267,17 @@ fn overview(state: AppState, route_key: String, bangumi: Bangumi) -> impl IntoEl
                 .flex_1()
                 .gap_3()
                 .child(
-                    text(bangumi.title)
-                        .text_xl()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(move || theme().foreground),
+                    ui::text(bangumi.title)
+                        .size(ui::TextSize::Xl)
+                        .weight(ui::TextWeight::Semibold),
                 )
                 .child(meta)
                 .when_some(description, |column, description| {
-                    column.child(
-                        view().max_w(px(tokens::prose_max())).child(
-                            text(description)
-                                .text_sm()
-                                .line_height(px(tokens::prose_line_height()))
-                                .text_color(move || theme().muted_foreground),
-                        ),
-                    )
+                    column.child(ui::prose(
+                        ui::text(description)
+                            .size(ui::TextSize::Prose)
+                            .tone(ui::TextTone::Muted),
+                    ))
                 }),
         )
 }
@@ -451,15 +441,15 @@ fn episodes_section(
                 .child(when(
                     move || ep_state.more_error.get().is_some(),
                     move || {
-                        text(move || {
+                        ui::text(move || {
                             ep_state
                                 .more_error
                                 .get()
                                 .map(|err| format!("加载更多失败：{err}"))
                                 .unwrap_or_default()
                         })
-                        .text_xs()
-                        .text_color(move || theme().destructive)
+                        .size(ui::TextSize::Xs)
+                        .tone(ui::TextTone::Danger)
                     },
                 ))
                 .child(dynamic(move || {
@@ -502,22 +492,17 @@ fn loading_view(
 ) -> impl IntoElement {
     let poster: AnyElement = match preview.as_ref() {
         Some(preview) => poster_box(state, route_key, preview.cover_url.as_deref()).into_element(),
-        None => view()
-            .w(px(tokens::detail_cover_width()))
-            .h(px(tokens::detail_cover_height()))
-            .flex_shrink(0.0)
-            .rounded(tokens::radius_card())
-            .bg(move || theme().muted)
+        None => ui::poster(ui::PosterSize::Detail)
+            .skeleton(true)
             .into_element(),
     };
     let mut right = view().flex_1().flex_col().gap_3();
     if let Some(preview) = preview {
         right = right
             .child(
-                text(preview.title)
-                    .text_xl()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(move || theme().foreground),
+                ui::text(preview.title)
+                    .size(ui::TextSize::Xl)
+                    .weight(ui::TextWeight::Semibold),
             )
             .child(ui::skeleton_lines(4));
     } else {
@@ -532,34 +517,11 @@ fn loading_view(
 }
 
 fn poster_box(state: AppState, route_key: String, cover_url: Option<&str>) -> impl IntoElement {
-    let resolved = cover_url.map(str::trim).filter(|u| !u.is_empty());
-    let frame = view()
-        .w(px(tokens::detail_cover_width()))
-        .h(px(tokens::detail_cover_height()))
-        .flex_shrink(0.0)
-        .rounded(tokens::radius_card())
-        .border_1()
-        .border_color(move || theme().border)
-        .overflow_hidden()
-        .items_center()
-        .justify_center()
-        .bg(move || theme().muted)
-        .opacity(move || {
-            if state.is_hero_entering(&route_key) {
-                0.0_f32
-            } else {
-                1.0_f32
-            }
-        });
-    match resolved {
-        Some(url) => {
-            let raw = url.to_owned();
-            frame.child(
-                image(move || state.thumbnail_url(&raw))
-                    .size_full()
-                    .object_fit(ResizeMode::Cover),
-            )
-        }
-        None => frame.child(crate::components::bangumi_card::poster_placeholder()),
+    let mut poster =
+        ui::poster(ui::PosterSize::Detail).hidden_when(move || state.is_hero_entering(&route_key));
+    if let Some(url) = cover_url.map(str::trim).filter(|u| !u.is_empty()) {
+        let raw = url.to_owned();
+        poster = poster.src(move || state.thumbnail_url(&raw));
     }
+    poster
 }

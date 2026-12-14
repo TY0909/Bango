@@ -1,7 +1,5 @@
 //! The card a failed request leaves in place of its content.
 
-use nsh_base::theme;
-use nsh_core::element::FontWeight;
 use nsh_core::prelude::*;
 
 use crate::ui;
@@ -17,11 +15,11 @@ pub fn error_card(
             view()
                 .flex_col()
                 .gap_1()
-                .child(text("载入失败").text_sm().font_weight(FontWeight::SEMIBOLD))
+                .child(ui::text("载入失败").weight(ui::TextWeight::Semibold))
                 .child(
-                    text(message)
-                        .text_xs()
-                        .text_color(move || theme().muted_foreground),
+                    ui::text(message)
+                        .size(ui::TextSize::Xs)
+                        .tone(ui::TextTone::Muted),
                 ),
         )
         .child(

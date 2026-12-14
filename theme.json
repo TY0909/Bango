@@ -14,6 +14,8 @@
       "progress-height": "6px",
       "card-width": "160px",
       "cover-height": "220px",
+      "card-title-line-height": "20px",
+      "card-title-height": "40px",
       "grid-max": "1440px",
       "switch-width": "34px",
       "switch-height": "19px",
@@ -41,9 +43,7 @@
       "prose-max": "720px",
       "prose-line-height": "21px",
       "detail-cover-width": "200px",
-      "detail-cover-height": "280px",
-      "poster-thumb-width": "64px",
-      "poster-thumb-height": "88px"
+      "detail-cover-height": "280px"
     },
     "light": {
       "background": "#faf9f5",

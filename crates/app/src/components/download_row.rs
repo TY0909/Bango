@@ -11,8 +11,6 @@ use bango_core::{
     download::{TaskState, format_eta, format_percent, format_rate, format_size},
     release::parse_release,
 };
-use nsh_base::theme;
-use nsh_core::element::FontWeight;
 use nsh_core::prelude::*;
 
 use crate::{shell::AppState, ui};
@@ -66,18 +64,16 @@ pub fn download_row(state: AppState, id: String) -> impl IntoElement {
                     row.child(ui::badge(ep, ui::BadgeTone::Outline))
                 })
                 .child(
-                    text(move || {
+                    ui::text(move || {
                         state
                             .downloads()
                             .task_by_id(&id_header)
                             .map(|task| task.title)
                             .unwrap_or_else(|| initial_title.clone())
                     })
-                    .text_sm()
-                    .font_weight(FontWeight::MEDIUM)
+                    .weight(ui::TextWeight::Medium)
                     .truncate()
-                    .flex_1()
-                    .text_color(move || theme().foreground),
+                    .flex_1(),
                 )
                 .child({
                     let id_for_actions = id.clone();
@@ -198,7 +194,7 @@ pub fn download_row(state: AppState, id: String) -> impl IntoElement {
                 .justify_between()
                 .gap_2()
                 .child(
-                    text(move || {
+                    ui::text(move || {
                         let Some(task) = state.downloads().task_by_id(&id_left) else {
                             return String::new();
                         };
@@ -216,23 +212,23 @@ pub fn download_row(state: AppState, id: String) -> impl IntoElement {
                             _ => "准备开始…".to_owned(),
                         }
                     })
-                    .text_xs()
+                    .size(ui::TextSize::Xs)
                     .truncate()
                     .flex_1()
-                    .text_color(move || {
+                    .tone_live(move || {
                         let failed = state
                             .downloads()
                             .task_by_id(&id_left_tone)
                             .is_some_and(|task| task.state == TaskState::Failed);
                         if failed {
-                            theme().destructive
+                            ui::TextTone::Danger
                         } else {
-                            theme().muted_foreground
+                            ui::TextTone::Muted
                         }
                     }),
                 )
                 .child(
-                    text(move || {
+                    ui::text(move || {
                         let Some(task) = state.downloads().task_by_id(&id_right) else {
                             return String::new();
                         };
@@ -263,9 +259,9 @@ pub fn download_row(state: AppState, id: String) -> impl IntoElement {
                             _ => String::new(),
                         }
                     })
-                    .text_xs()
-                    .flex_shrink(0.0)
-                    .text_color(move || {
+                    .size(ui::TextSize::Xs)
+                    .shrink_0()
+                    .tone_live(move || {
                         let transferring = state
                             .downloads()
                             .task_by_id(&id_right_tone)
@@ -273,9 +269,9 @@ pub fn download_row(state: AppState, id: String) -> impl IntoElement {
                                 task.state == TaskState::Downloading && task.download_rate > 0
                             });
                         if transferring {
-                            theme().primary
+                            ui::TextTone::Primary
                         } else {
-                            theme().muted_foreground
+                            ui::TextTone::Muted
                         }
                     }),
                 ),

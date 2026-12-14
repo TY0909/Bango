@@ -1,16 +1,9 @@
 //! The subtitle groups the user subscribed to, as a wall of posters.
 
 use bango_core::Subscription;
-use nsh_base::theme;
-use nsh_core::geometry::px;
 use nsh_core::prelude::*;
 
-use crate::{
-    components::bangumi_card::{card_title_slot, poster_cover_badged_ref, poster_grid},
-    shell::AppState,
-    ui,
-    ui::tokens,
-};
+use crate::{shell::AppState, ui};
 
 /// Every subscription, oldest first.
 pub fn page(state: AppState) -> impl IntoElement {
@@ -32,10 +25,7 @@ pub fn page(state: AppState) -> impl IntoElement {
         .child(
             scroll().flex_1().w_full().child(
                 view().w_full().items_center().p_6().child(
-                    view()
-                        .w_full()
-                        .max_w(px(tokens::grid_max()))
-                        .flex_col()
+                    ui::page_container()
                         .gap_4()
                         .child(when(
                             move || state.subscriptions().is_empty(),
@@ -50,7 +40,7 @@ pub fn page(state: AppState) -> impl IntoElement {
                         .child(when(
                             move || !state.subscriptions().is_empty(),
                             move || {
-                                poster_grid().child(each(
+                                ui::poster_grid().child(each(
                                     move || {
                                         state.subscriptions().iter().cloned().collect::<Vec<_>>()
                                     },
@@ -90,26 +80,27 @@ fn card(state: AppState, subscription: Subscription) -> impl IntoElement {
     let menu_label = format!("{} 更多操作", subscription.bangumi_title);
 
     let cover_ref = element_ref();
-    let cover = poster_cover_badged_ref(
-        subscription.cover_url.as_deref(),
-        Some(&cover_ref),
-        move || {
+    let mut cover = ui::poster(ui::PosterSize::Card)
+        .element_ref(&cover_ref)
+        .badge(move || {
             let count = state.new_episode_count(&new_badge);
             (count > 0).then(|| (format!("{count} 新"), ui::BadgeTone::Success))
-        },
-    );
+        });
+    if let Some(url) = subscription
+        .cover_url
+        .as_deref()
+        .map(str::trim)
+        .filter(|u| !u.is_empty())
+    {
+        let raw = url.to_owned();
+        cover = cover.src(move || state.thumbnail_url(&raw));
+    }
 
-    let body = nsh_base::button()
-        .w_full()
-        .flex_col()
-        .items_stretch()
-        .gap_2()
-        .rounded(tokens::radius_card())
-        .accessibility_label(format!("{} 已下载剧集", subscription.bangumi_title))
-        .focus_visible(ui::focus_ring)
+    let body = ui::interactive_card(format!("{} 已下载剧集", subscription.bangumi_title))
+        .padding(ui::InteractiveCardPadding::Flush)
         .on_press(move || state.open_subscription_downloads_from(&downloaded, cover_ref))
         .child(cover)
-        .child(card_title_slot(subscription.bangumi_title.clone()));
+        .child(ui::card_title(subscription.bangumi_title.clone()));
 
     let actions = ui::menu(
         ui::icon_button(ui::IconName::More, menu_label)
@@ -125,40 +116,30 @@ fn card(state: AppState, subscription: Subscription) -> impl IntoElement {
     .separator()
     .destructive_item("取消订阅", move || state.request_unsubscribe(&removed));
 
-    view()
-        .key(key)
-        .w_full()
-        .flex_col()
-        .items_stretch()
-        .gap_1p5()
-        .p_2()
-        .rounded(tokens::radius_card())
-        .hover(|style| style.bg(move || theme().accent))
-        .child(body)
-        .child(
-            view()
-                .flex_row()
-                .items_center()
-                .justify_between()
-                .gap_1()
-                .child(
-                    text(subscription.group_name.clone())
-                        .text_xs()
-                        .truncate()
-                        .flex_1()
-                        .text_color(move || theme().muted_foreground),
-                )
-                .child(dynamic(move || {
-                    let prefs = state.auto_download_prefs();
-                    let is_auto = state
-                        .subscriptions()
-                        .get(auto_badge.bangumi_id, auto_badge.group_id)
-                        .is_some_and(|item| item.is_auto_active(&prefs));
-                    if !is_auto {
-                        return view().into_element();
-                    }
-                    ui::badge("自动", ui::BadgeTone::Outline).into_element()
-                }))
-                .child(actions),
-        )
+    ui::hover_card().key(key).child(body).child(
+        view()
+            .flex_row()
+            .items_center()
+            .justify_between()
+            .gap_1()
+            .child(
+                ui::text(subscription.group_name.clone())
+                    .size(ui::TextSize::Xs)
+                    .tone(ui::TextTone::Muted)
+                    .truncate()
+                    .flex_1(),
+            )
+            .child(dynamic(move || {
+                let prefs = state.auto_download_prefs();
+                let is_auto = state
+                    .subscriptions()
+                    .get(auto_badge.bangumi_id, auto_badge.group_id)
+                    .is_some_and(|item| item.is_auto_active(&prefs));
+                if !is_auto {
+                    return view().into_element();
+                }
+                ui::badge("自动", ui::BadgeTone::Outline).into_element()
+            }))
+            .child(actions),
+    )
 }

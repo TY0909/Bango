@@ -5,16 +5,12 @@ use bango_core::{
     Subscription,
     release::{display_episode_title, parse_release},
 };
-use nsh_base::theme;
-use nsh_core::element::{FontWeight, ResizeMode};
-use nsh_core::geometry::px;
 use nsh_core::prelude::*;
 
 use crate::{
     data::library::{DownloadedEntry, downloaded_entries},
     shell::AppState,
     ui,
-    ui::tokens,
 };
 
 /// The downloaded releases of one subscription, under its download folder.
@@ -45,16 +41,23 @@ pub fn page(state: AppState) -> impl IntoElement {
                 .on_press(move || refresh.update(|count| *count += 1))
                 .into_element(),
         ))
-        .child(scroll().flex_1().w_full().child(
-            view().w_full().items_center().p_6().child(
-                view().w_full().max_w(px(tokens::grid_max())).when_some(
-                    subscription,
-                    move |container, sub| {
-                        container.child(two_column_body(state, &sub, entries_memo))
-                    },
+        .child(
+            scroll()
+                .flex_1()
+                .w_full()
+                .child(
+                    view()
+                        .w_full()
+                        .items_center()
+                        .p_6()
+                        .child(ui::page_container().when_some(
+                            subscription,
+                            move |container, sub| {
+                                container.child(two_column_body(state, &sub, entries_memo))
+                            },
+                        )),
                 ),
-            ),
-        ))
+        )
 }
 
 /// Balanced two-column layout: large poster on the left; clean title row and
@@ -76,10 +79,7 @@ fn two_column_body(
         .gap_6()
         .child(cover_poster(state, route_key, subscription))
         .child(
-            view()
-                .flex_1()
-                .min_w(px(0.0))
-                .flex_col()
+            ui::growing_column()
                 .gap_5()
                 .child(right_header(state, subscription))
                 .child(episodes_grid(state, entries_memo)),
@@ -91,40 +91,18 @@ fn cover_poster(
     route_key: String,
     subscription: &Subscription,
 ) -> impl IntoElement {
-    let raw_cover = subscription
+    let mut poster =
+        ui::poster(ui::PosterSize::Detail).hidden_when(move || state.is_hero_entering(&route_key));
+    if let Some(url) = subscription
         .cover_url
         .as_deref()
         .map(str::trim)
-        .filter(|u| !u.is_empty());
-    let poster = view()
-        .w(px(tokens::detail_cover_width()))
-        .h(px(tokens::detail_cover_height()))
-        .flex_shrink(0.0)
-        .rounded(tokens::radius_card())
-        .border_1()
-        .border_color(move || theme().border)
-        .overflow_hidden()
-        .items_center()
-        .justify_center()
-        .bg(move || theme().muted)
-        .opacity(move || {
-            if state.is_hero_entering(&route_key) {
-                0.0_f32
-            } else {
-                1.0_f32
-            }
-        });
-    match raw_cover {
-        Some(url) => {
-            let raw = url.to_owned();
-            poster.child(
-                image(move || state.thumbnail_url(&raw))
-                    .size_full()
-                    .object_fit(ResizeMode::Cover),
-            )
-        }
-        None => poster.child(crate::components::bangumi_card::poster_placeholder()),
+        .filter(|u| !u.is_empty())
+    {
+        let raw = url.to_owned();
+        poster = poster.src(move || state.thumbnail_url(&raw));
     }
+    poster
 }
 
 fn right_header(state: AppState, subscription: &Subscription) -> impl IntoElement {
@@ -140,17 +118,13 @@ fn right_header(state: AppState, subscription: &Subscription) -> impl IntoElemen
         .justify_between()
         .gap_4()
         .child(
-            view()
-                .flex_1()
-                .min_w(px(0.0))
-                .flex_col()
+            ui::growing_column()
                 .gap_2()
                 .child(
-                    text(title)
-                        .text_xl()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .truncate()
-                        .text_color(move || theme().foreground),
+                    ui::text(title)
+                        .size(ui::TextSize::Xl)
+                        .weight(ui::TextWeight::Semibold)
+                        .truncate(),
                 )
                 .child(
                     view()
@@ -170,7 +144,6 @@ fn right_header(state: AppState, subscription: &Subscription) -> impl IntoElemen
 }
 
 fn episodes_grid(state: AppState, entries_memo: Memo<Vec<DownloadedEntry>>) -> impl IntoElement {
-    let min_w = tokens::card_width() as u32;
     dynamic(move || {
         let entries = entries_memo.get();
         if entries.is_empty() {
@@ -181,11 +154,7 @@ fn episodes_grid(state: AppState, entries_memo: Memo<Vec<DownloadedEntry>>) -> i
             )
             .into_element();
         }
-        view()
-            .w_full()
-            .grid()
-            .grid_template_columns(format!("repeat(auto-fill, minmax({min_w}px, 1fr))"))
-            .gap_3()
+        ui::tile_grid()
             .child(each(
                 move || entries.clone(),
                 |entry: &DownloadedEntry| entry.path.clone(),

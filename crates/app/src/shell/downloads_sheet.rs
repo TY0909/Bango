@@ -2,7 +2,6 @@
 //! updating live in place. Completed tasks leave the list automatically and
 //! continue seeding quietly in the background.
 
-use nsh_base::theme;
 use nsh_core::prelude::*;
 
 use super::AppState;
@@ -26,7 +25,7 @@ pub(super) fn downloads_sheet(state: AppState) -> impl IntoElement {
 /// Live aggregate rate and background seeding status pinned at the bottom.
 fn downloads_footer(state: AppState) -> impl IntoElement {
     view().w_full().flex_row().items_center().gap_2().child(
-        text(move || {
+        ui::text(move || {
             let downloads = state.downloads();
             let active = downloads.active_count();
             let seeding = downloads.seeding_count();
@@ -47,8 +46,8 @@ fn downloads_footer(state: AppState) -> impl IntoElement {
             }
             parts.join(" · ")
         })
-        .text_xs()
-        .text_color(move || theme().muted_foreground),
+        .size(ui::TextSize::Xs)
+        .tone(ui::TextTone::Muted),
     )
 }
 
@@ -63,14 +62,14 @@ fn download_list(state: AppState) -> impl IntoElement {
             .child(when(
                 move || downloads.error().is_some(),
                 move || {
-                    text(move || {
+                    ui::text(move || {
                         downloads
                             .error()
                             .map(|error| error.to_string())
                             .unwrap_or_default()
                     })
-                    .text_xs()
-                    .text_color(move || theme().destructive)
+                    .size(ui::TextSize::Xs)
+                    .tone(ui::TextTone::Danger)
                 },
             ))
             .child(when(

@@ -247,13 +247,3 @@ pub fn detail_cover_height() -> f32 {
 pub fn scrim() -> AdaptiveColor {
     theme().color("scrim").unwrap_or_else(|| theme().background)
 }
-
-/// The width of a poster thumbnail in a list (`poster-thumb-width`).
-pub fn poster_thumb_width() -> f32 {
-    number("poster-thumb-width", 64.0)
-}
-
-/// The height of a poster thumbnail in a list (`poster-thumb-height`).
-pub fn poster_thumb_height() -> f32 {
-    number("poster-thumb-height", 88.0)
-}

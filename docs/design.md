@@ -81,6 +81,7 @@ Rust 里用 `theme().color("success")` 或 `ui/tokens.rs` 的封装读取。
 | `topbar-min` | 48 px | 顶栏最小高度 |
 | `progress-height` | 6 px | 进度条 |
 | `card-width` / `cover-height` | 160 / 220 px | 卡片最小宽度与封面比例 |
+| `card-title-line-height` / `card-title-height` | 20 / 40 px | 卡片两行固定标题槽 |
 | `grid-max` | 1440 px | 内容列最大宽度 |
 | `switch-*` | 34 / 19 / 15 / 2 px | 开关轨道、滑块、内缩 |
 | `icon-sm` / `icon-md` | 14 / 16 px | 图标尺寸 |
@@ -133,6 +134,11 @@ Rust 里用 `theme().color("success")` 或 `ui/tokens.rs` 的封装读取。
 | Button | `ui::button(label).variant(..).size(..).leading_icon(..).disabled(..).selected(..).on_press(..)` | primary / secondary / outline / ghost / danger × sm / md |
 | IconButton | `ui::icon_button(icon, "读屏名称")` | 必须有 `accessibility_label` |
 | Icon | `ui::icon(name).size(..).tone(..)` | foreground / muted / on-primary / danger |
+| Text | `ui::text(content).size(..).tone(..).weight(..)` | 语义字号、字重与颜色角色(`Xs`/`Sm`/`Base`/`Xl`/`Prose`/`CardTitle`),支持动态 `tone_live` |
+| Poster & Grid | `ui::poster(size)`, `ui::card_title(title)`, `ui::poster_grid()`, `ui::tile_grid()` | 卡片/详情封面框、无封面占位、角标、骨架与自适应流体网格 |
+| InteractiveCard | `ui::interactive_card(label)`, `ui::hover_card()` | 基于 `nsh_base::button` 的可按压卡片与复合卡片容器 |
+| Nav | `ui::nav_stack(home, pushed)`, `ui::nav_page(key, title, content)` | 导航栈与无系统顶栏页面容器 |
+| Surface & Layout | `ui::window_surface(..)`, `ui::toolbar()`, `ui::page_container()`, `ui::growing_column()`, `ui::prose(..)`, `ui::divided_row()`, `ui::status_dot()` | 窗口底色、工具栏、最大宽度页容器与分隔行 |
 | Input | `ui::input(value, placeholder, on_change)` | 受控值;placeholder 兼作读屏名称 |
 | Field | `ui::field(label).description(..).error(..).control(..)` | 标签 + 控件 + 说明/错误 |
 | Badge | `ui::badge(label, tone)` | neutral / outline / danger,保持稀缺 |
@@ -215,6 +221,8 @@ Rust 里用 `theme().color("success")` 或 `ui/tokens.rs` 的封装读取。
 在浅色与深色下都能看到。新控件先加到这里,评审通过后功能才能用。
 
 ## 评审清单
+
+上述设计系统边界(禁止在 `src/ui/` 外直接读取 `theme()`、使用 `tokens::`、直接调用 `nsh_base::` 或硬编码几何与字面量色值)以及 `ui/tokens.rs` 与 `theme.json` 的键一致性由 `crates/app/tests/design_boundary.rs` 自动校验(`cargo test` / CI 会直接拦截)。
 
 提交界面改动前:
 

@@ -19,7 +19,9 @@ pub mod icon;
 pub mod input;
 pub mod list_item;
 pub mod menu;
+pub mod nav;
 pub mod popover;
+pub mod poster;
 pub mod progress;
 pub mod select;
 pub mod sheet;
@@ -28,8 +30,9 @@ pub mod surface;
 pub mod switch;
 pub mod tabs;
 pub mod toast;
-pub mod tokens;
+mod tokens;
 pub mod tooltip;
+pub mod typography;
 
 pub use avatar::{avatar, avatar_icon};
 pub use badge::{BadgeTone, badge, badge_live};
@@ -42,14 +45,22 @@ pub use icon::{Icon, IconName, IconSize, IconTone, icon};
 pub use input::input;
 pub use list_item::{ListItem, list_item};
 pub use menu::{Menu, menu};
+pub use nav::{NavPage, nav_page, nav_stack};
 pub use popover::popover;
+pub use poster::{
+    Poster, PosterSize, card_title, detail_poster_layout_metrics, hero_backdrop, hero_poster,
+    poster, poster_grid, poster_placeholder, tile_grid,
+};
 pub use progress::{Progress, ProgressTone, progress, progress_live};
 pub use select::{SelectOption, select, select_option};
 pub use sheet::sheet;
 pub use skeleton::{skeleton, skeleton_lines};
-pub use surface::{Card, card, separator};
+pub use surface::{
+    Card, InteractiveCard, InteractiveCardPadding, card, divided_row, growing_column, hover_card,
+    interactive_card, page_container, prose, separator, status_dot, toolbar, window_surface,
+};
 pub use switch::switch;
 pub use tabs::{TabItem, tab, tabs};
 pub use toast::{Toasts, toasts};
-pub use tokens::focus_ring;
 pub use tooltip::tooltip;
+pub use typography::{Text, TextSize, TextTone, TextWeight, text};

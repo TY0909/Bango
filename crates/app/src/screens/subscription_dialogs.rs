@@ -3,7 +3,6 @@
 use bango_core::{
     AutoDownloadMode, Episode, release::parse_release, subscriptions::select_episodes_for_auto,
 };
-use nsh_base::theme;
 use nsh_core::prelude::*;
 
 use crate::{data, shell::AppState, ui};
@@ -90,11 +89,7 @@ pub fn auto_download_dialog(state: AppState) -> impl IntoElement {
                                 .items_center()
                                 .justify_between()
                                 .gap_3()
-                                .child(
-                                    text("自动下载")
-                                        .text_sm()
-                                        .text_color(move || theme().foreground),
-                                )
+                                .child(ui::text("自动下载"))
                                 .child(ui::tabs(
                                     mode_tabs,
                                     move || SharedString::from(mode.get().key()),
@@ -108,7 +103,7 @@ pub fn auto_download_dialog(state: AppState) -> impl IntoElement {
                         .child(when(
                             move || mode.get() == AutoDownloadMode::Inherit,
                             move || {
-                                text(move || {
+                                ui::text(move || {
                                     let prefs = state.auto_download_prefs();
                                     if prefs.enabled {
                                         format!("当前全局偏好：{}", prefs.summary())
@@ -119,16 +114,16 @@ pub fn auto_download_dialog(state: AppState) -> impl IntoElement {
                                         )
                                     }
                                 })
-                                .text_xs()
-                                .text_color(move || theme().muted_foreground)
+                                .size(ui::TextSize::Xs)
+                                .tone(ui::TextTone::Muted)
                             },
                         ))
                         .child(when(
                             move || mode.get() == AutoDownloadMode::Disabled,
                             || {
-                                text("此订阅仅检查新剧集提醒，不自动下载。")
-                                    .text_xs()
-                                    .text_color(move || theme().muted_foreground)
+                                ui::text("此订阅仅检查新剧集提醒，不自动下载。")
+                                    .size(ui::TextSize::Xs)
+                                    .tone(ui::TextTone::Muted)
                             },
                         ))
                         .child(when(
@@ -157,9 +152,9 @@ pub fn auto_download_dialog(state: AppState) -> impl IntoElement {
                                         ),
                                     )
                                     .child(
-                                        text("自定义规则优先级高于全局偏好。多个关键词用空格或逗号分隔。")
-                                            .text_xs()
-                                            .text_color(move || theme().muted_foreground),
+                                        ui::text("自定义规则优先级高于全局偏好。多个关键词用空格或逗号分隔。")
+                                            .size(ui::TextSize::Xs)
+                                            .tone(ui::TextTone::Muted),
                                     )
                             },
                         ))
@@ -232,17 +227,17 @@ fn rule_preview(
                 .flex_col()
                 .gap_2()
                 .child(
-                    text("正在加载剧集以预览过滤效果…")
-                        .text_xs()
-                        .text_color(move || theme().muted_foreground),
+                    ui::text("正在加载剧集以预览过滤效果…")
+                        .size(ui::TextSize::Xs)
+                        .tone(ui::TextTone::Muted),
                 )
                 .child(ui::skeleton_lines(3))
                 .into_element();
         }
         let Some(all) = episodes.get() else {
-            return text("暂时无法加载剧集列表，保存后仍会按规则生效。")
-                .text_xs()
-                .text_color(move || theme().muted_foreground)
+            return ui::text("暂时无法加载剧集列表，保存后仍会按规则生效。")
+                .size(ui::TextSize::Xs)
+                .tone(ui::TextTone::Muted)
                 .into_element();
         };
         let total = all.len();
@@ -264,9 +259,9 @@ fn rule_preview(
             .justify_between()
             .gap_2()
             .child(
-                text("规则过滤预览")
-                    .text_xs()
-                    .text_color(move || theme().muted_foreground),
+                ui::text("规则过滤预览")
+                    .size(ui::TextSize::Xs)
+                    .tone(ui::TextTone::Muted),
             )
             .child(ui::badge(
                 format!("命中 {hit_count} / 共 {total} 集"),
@@ -279,9 +274,9 @@ fn rule_preview(
                 .gap_2()
                 .child(header)
                 .child(
-                    text("当前规则没有匹配到任何剧集，请放宽或调整条件。")
-                        .text_xs()
-                        .text_color(move || theme().muted_foreground),
+                    ui::text("当前规则没有匹配到任何剧集，请放宽或调整条件。")
+                        .size(ui::TextSize::Xs)
+                        .tone(ui::TextTone::Muted),
                 )
                 .into_element();
         }
@@ -305,10 +300,10 @@ fn rule_preview(
                 }
                 if !tags.is_empty() {
                     top = top.child(
-                        text(tags)
-                            .text_xs()
-                            .flex_1()
-                            .text_color(move || theme().muted_foreground),
+                        ui::text(tags)
+                            .size(ui::TextSize::Xs)
+                            .tone(ui::TextTone::Muted)
+                            .flex_1(),
                     );
                 } else {
                     top = top.child(view().flex_1());
@@ -318,19 +313,9 @@ fn rule_preview(
                 } else {
                     ui::badge("待下载", ui::BadgeTone::Success)
                 });
-                view()
-                    .w_full()
-                    .flex_col()
-                    .gap_1()
-                    .pb_2()
-                    .border_b_1()
-                    .border_color(move || theme().border)
+                ui::divided_row()
                     .child(top)
-                    .child(
-                        text(episode.title.clone())
-                            .text_xs()
-                            .text_color(move || theme().foreground),
-                    )
+                    .child(ui::text(episode.title.clone()).size(ui::TextSize::Xs))
             }));
 
         view()

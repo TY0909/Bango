@@ -1,7 +1,5 @@
 //! The home page's top bar and the downloads trigger every page shows.
 
-use nsh_base::theme;
-use nsh_core::geometry::px;
 use nsh_core::prelude::*;
 
 use super::AppState;
@@ -20,31 +18,13 @@ pub fn downloads_trigger(state: AppState) -> impl IntoElement {
             if state.downloads().active_count() == 0 {
                 return view().into_element();
             }
-            view()
-                .absolute()
-                .top_1()
-                .right_1()
-                .w_2()
-                .h_2()
-                .pointer_events(PointerEvents::None)
-                .rounded_full()
-                .border_1()
-                .border_color(move || theme().background)
-                .bg(move || theme().primary)
-                .into_element()
+            ui::status_dot().into_element()
         }))
 }
 
 /// The app's own top bar: subscriptions, search, downloads and settings.
 pub(super) fn top_bar(state: AppState) -> impl IntoElement {
-    view()
-        .w_full()
-        .min_h(px(ui::tokens::topbar_min()))
-        .px_4()
-        .py_2()
-        .flex_row()
-        .items_center()
-        .gap_3()
+    ui::toolbar()
         .child(
             view().flex_1().flex_row().items_center().child(
                 ui::button("我的订阅")

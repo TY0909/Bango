@@ -2,18 +2,16 @@
 //! plus a dedicated theatrical movie tab.
 
 use bango_core::{ApiError, Bangumi, BangumiKind, Weekday};
-use nsh_core::geometry::px;
 use nsh_core::prelude::*;
 
 use crate::{
     components::{
-        bangumi_card::{CardMetaOptions, bangumi_card_hero, poster_grid, skeleton_card},
+        bangumi_card::{CardMetaOptions, bangumi_card_hero, skeleton_card},
         error_card::error_card,
     },
     data,
     shell::AppState,
     ui,
-    ui::tokens,
 };
 
 /// Active filter tab on the home listing.
@@ -81,11 +79,8 @@ pub fn page(state: AppState) -> impl IntoElement {
     let active_tab = signal(HomeTab::Day(Weekday::today()));
     scroll().size_full().w_full().child(
         view().w_full().items_center().p_6().child(
-            view()
-                .w_full()
-                .max_w(px(tokens::grid_max()))
+            ui::page_container()
                 .gap_6()
-                .flex_col()
                 .child(content(state, home, active_tab)),
         ),
     )
@@ -171,7 +166,7 @@ fn content(
 /// The poster cards, flowing evenly across the available width.
 fn grid(state: AppState, items: Vec<Bangumi>) -> impl IntoElement {
     let options = CardMetaOptions { hide_day: true };
-    poster_grid().children(items.into_iter().map(move |bangumi| {
+    ui::poster_grid().children(items.into_iter().map(move |bangumi| {
         let id = bangumi.id;
         let preview = bangumi.clone();
         bangumi_card_hero(
@@ -194,5 +189,5 @@ fn grid(state: AppState, items: Vec<Bangumi>) -> impl IntoElement {
 
 /// Placeholder cards while the listing loads.
 fn skeleton_grid() -> impl IntoElement {
-    poster_grid().children((0..8).map(|_| skeleton_card()))
+    ui::poster_grid().children((0..8).map(|_| skeleton_card()))
 }

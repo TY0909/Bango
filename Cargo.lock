@@ -83,6 +83,7 @@ dependencies = [
  "nsh-platform-windows",
  "nsh-testing",
  "nsh-updater",
+ "serde_json",
  "tokio",
  "url",
 ]

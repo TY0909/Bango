@@ -5,7 +5,6 @@
 //! logic. Screens read [`AppState`] through its methods and never touch the
 //! signals inside it.
 
-use nsh_base::{nav_page, nav_stack, theme};
 use nsh_core::prelude::*;
 
 use crate::{screens, ui};
@@ -32,13 +31,7 @@ use top_bar::top_bar;
 
 /// The window's content: the top bar above the navigation stack.
 pub fn shell(state: AppState) -> impl IntoElement {
-    view()
-        .relative()
-        .element_ref(&state.root_ref())
-        .size_full()
-        .flex_col()
-        .bg(move || theme().background)
-        .text_color(move || theme().foreground)
+    ui::window_surface(&state.root_ref())
         .child(when(
             move || state.is_home(),
             move || {
@@ -48,23 +41,14 @@ pub fn shell(state: AppState) -> impl IntoElement {
                     .child(ui::separator())
             },
         ))
-        .child(
-            nav_stack()
-                .flex_1()
-                .w_full()
-                .child(
-                    nav_page()
-                        .key("home")
-                        .title("新番")
-                        .header_visible(false)
-                        .child(screens::home::page(state)),
-                )
-                .child(each(
-                    move || state.routes(),
-                    Route::key,
-                    move |route, _| route_page(state, route.get_untracked()),
-                )),
-        )
+        .child(ui::nav_stack(
+            ui::nav_page("home", "新番", screens::home::page(state)),
+            each(
+                move || state.routes(),
+                Route::key,
+                move |route, _| route_page(state, route.get_untracked()),
+            ),
+        ))
         .child(settings_dialog(state))
         .child(about_dialog(state))
         .child(screens::subscription_dialogs::unsubscribe_dialog(state))
@@ -82,44 +66,26 @@ pub fn shell(state: AppState) -> impl IntoElement {
         )
 }
 
-/// Maps one pushed [`Route`] to its [`nav_page`] in the stack.
+/// Maps one pushed [`Route`] to its [`ui::NavPage`] in the stack.
 fn route_page(state: AppState, route: Route) -> impl IntoElement {
     let key = route.key();
     match route {
-        Route::Subscriptions => nav_page()
-            .key(key)
-            .title("我的订阅")
-            .header_visible(false)
-            .on_dismiss(move || state.close_subscriptions())
-            .child(screens::subscriptions::page(state)),
-        Route::Search => nav_page()
-            .key(key)
-            .title("搜索")
-            .header_visible(false)
-            .on_dismiss(move || state.close_search())
-            .child(screens::search::page(state)),
-        Route::SubscriptionDownloads { .. } => nav_page()
-            .key(key)
-            .title("已下载")
-            .header_visible(false)
-            .animation(nsh_core::ScreenAnimation::None)
-            .on_dismiss(move || state.close_subscription_downloads())
-            .child(screens::subscription_downloads::page(state)),
+        Route::Subscriptions => ui::nav_page(key, "我的订阅", screens::subscriptions::page(state))
+            .on_dismiss(move || state.close_subscriptions()),
+        Route::Search => ui::nav_page(key, "搜索", screens::search::page(state))
+            .on_dismiss(move || state.close_search()),
+        Route::SubscriptionDownloads { .. } => {
+            ui::nav_page(key, "已下载", screens::subscription_downloads::page(state))
+                .animated(false)
+                .on_dismiss(move || state.close_subscription_downloads())
+        }
         Route::Detail {
             bangumi, preview, ..
-        } => nav_page()
-            .key(key)
-            .title("详情")
-            .header_visible(false)
-            .animation(nsh_core::ScreenAnimation::None)
-            .on_dismiss(move || state.close_detail(bangumi))
-            .child(screens::detail::page(state, bangumi, preview)),
+        } => ui::nav_page(key, "详情", screens::detail::page(state, bangumi, preview))
+            .animated(false)
+            .on_dismiss(move || state.close_detail(bangumi)),
         #[cfg(debug_assertions)]
-        Route::Gallery => nav_page()
-            .key(key)
-            .title("设计系统")
-            .header_visible(false)
-            .on_dismiss(move || state.close_gallery())
-            .child(screens::gallery::page(state)),
+        Route::Gallery => ui::nav_page(key, "设计系统", screens::gallery::page(state))
+            .on_dismiss(move || state.close_gallery()),
     }
 }

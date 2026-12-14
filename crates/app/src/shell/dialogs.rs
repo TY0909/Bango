@@ -1,6 +1,5 @@
 //! Dialogs over the whole window: settings and about.
 
-use nsh_base::theme;
 use nsh_core::prelude::*;
 
 use super::AppState;
@@ -27,15 +26,10 @@ pub(super) fn about_dialog(state: AppState) -> impl IntoElement {
                         .flex_col()
                         .gap_1()
                         .child(
-                            text(concat!("版本 ", env!("CARGO_PKG_VERSION")))
-                                .text_sm()
-                                .text_color(move || theme().muted_foreground),
+                            ui::text(concat!("版本 ", env!("CARGO_PKG_VERSION")))
+                                .tone(ui::TextTone::Muted),
                         )
-                        .child(
-                            text("基于 Native Shell 0.8")
-                                .text_sm()
-                                .text_color(move || theme().muted_foreground),
-                        ),
+                        .child(ui::text("基于 Native Shell 0.8").tone(ui::TextTone::Muted)),
                 )
                 .footer(
                     ui::button("关闭")
