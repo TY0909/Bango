@@ -9,15 +9,16 @@ use crate::ui;
 
 /// The downloads sheet, at the window's right edge.
 pub(super) fn downloads_sheet(state: AppState) -> impl IntoElement {
+    let chrome = state.chrome();
     when(
-        move || state.sheet_present(),
+        move || chrome.sheet_present(),
         move || {
             ui::sheet("下载中心")
-                .open(move || state.sheet_open())
-                .on_closed(move || state.finish_sheet_close())
+                .open(move || chrome.sheet_open())
+                .on_closed(move || chrome.finish_sheet_close())
                 .content(download_list(state))
                 .footer(downloads_footer(state))
-                .on_close(move || state.set_sheet_open(false))
+                .on_close(move || chrome.set_sheet_open(false))
         },
     )
 }

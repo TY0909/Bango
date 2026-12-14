@@ -17,14 +17,14 @@ const LOCAL_PAGE_SIZE: usize = 40;
 
 /// The search results page under a pinned header with a search field.
 pub fn page(state: AppState) -> impl IntoElement {
+    let nav = state.nav();
     let visible_limit = signal(LOCAL_PAGE_SIZE);
     effect(move || {
-        let _ = state.search();
+        let _ = nav.search();
         visible_limit.set(LOCAL_PAGE_SIZE);
     });
     let matches = computed(move || {
-        state
-            .search()
+        nav.search()
             .map(|query| state.search_catalog(&query))
             .unwrap_or_default()
     });
@@ -33,12 +33,7 @@ pub fn page(state: AppState) -> impl IntoElement {
     view()
         .size_full()
         .flex_col()
-        .child(super::secondary_header_with_center(
-            state,
-            move || state.close_search(),
-            None,
-            Some(header_center.into_element()),
-        ))
+        .child(super::secondary_header(state, move || nav.close_search()).center(header_center))
         .child(
             scroll().flex_1().w_full().child(
                 view().w_full().items_center().p_6().child(
@@ -129,7 +124,7 @@ fn results_section(
                             None
                         }
                     },
-                    move |cover_ref| state.open_detail_from(&preview, cover_ref),
+                    move |cover_ref| state.nav().open_detail_from(&preview, cover_ref),
                 )
             },
         )))

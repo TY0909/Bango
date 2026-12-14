@@ -32,15 +32,13 @@ pub fn page(state: AppState) -> impl IntoElement {
     view()
         .size_full()
         .flex_col()
-        .child(super::secondary_header_with_trailing(
-            state,
-            move || state.close_subscription_downloads(),
-            None,
-            ui::icon_button(ui::IconName::Refresh, "刷新剧集")
-                .tooltip("刷新剧集")
-                .on_press(move || refresh.update(|count| *count += 1))
-                .into_element(),
-        ))
+        .child(
+            super::secondary_header(state, move || state.close_subscription_downloads()).trailing(
+                ui::icon_button(ui::IconName::Refresh, "刷新剧集")
+                    .tooltip("刷新剧集")
+                    .on_press(move || refresh.update(|count| *count += 1)),
+            ),
+        )
         .child(
             scroll()
                 .flex_1()
@@ -91,8 +89,9 @@ fn cover_poster(
     route_key: String,
     subscription: &Subscription,
 ) -> impl IntoElement {
+    let nav = state.nav();
     let mut poster =
-        ui::poster(ui::PosterSize::Detail).hidden_when(move || state.is_hero_entering(&route_key));
+        ui::poster(ui::PosterSize::Detail).hidden_when(move || nav.is_hero_entering(&route_key));
     if let Some(url) = subscription
         .cover_url
         .as_deref()
@@ -138,7 +137,7 @@ fn right_header(state: AppState, subscription: &Subscription) -> impl IntoElemen
                 ui::button("查看详情")
                     .variant(ui::ButtonVariant::Outline)
                     .size(ui::ButtonSize::Sm)
-                    .on_press(move || state.open_detail_group(bangumi_id, group_id)),
+                    .on_press(move || state.nav().open_detail_group(bangumi_id, group_id)),
             ),
         )
 }

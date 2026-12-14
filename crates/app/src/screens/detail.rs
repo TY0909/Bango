@@ -78,9 +78,10 @@ pub fn page(state: AppState, id: BangumiId, preview: Option<BangumiPreview>) -> 
             Ok::<_, ApiError>(fetched.data)
         },
     );
+    let nav = state.nav();
     // The selected subtitle group: pre-selected from a subscription card if
     // any, otherwise the first discovered group once detail loads.
-    let group = signal(state.detail_initial_group(id));
+    let group = signal(nav.detail_initial_group(id));
     let active_group = computed(move || {
         let bangumi = detail.get()?;
         let chosen = group.get();
@@ -102,11 +103,10 @@ pub fn page(state: AppState, id: BangumiId, preview: Option<BangumiPreview>) -> 
     view()
         .size_full()
         .flex_col()
-        .child(super::secondary_header(
-            state,
-            move || state.close_detail(id),
-            Some(Box::new(move || state.go_home())),
-        ))
+        .child(
+            super::secondary_header(state, move || nav.close_detail(id))
+                .on_home(move || nav.go_home()),
+        )
         .child(
             scroll().flex_1().w_full().child(
                 view().w_full().items_center().p_6().child(
@@ -517,8 +517,9 @@ fn loading_view(
 }
 
 fn poster_box(state: AppState, route_key: String, cover_url: Option<&str>) -> impl IntoElement {
+    let nav = state.nav();
     let mut poster =
-        ui::poster(ui::PosterSize::Detail).hidden_when(move || state.is_hero_entering(&route_key));
+        ui::poster(ui::PosterSize::Detail).hidden_when(move || nav.is_hero_entering(&route_key));
     if let Some(url) = cover_url.map(str::trim).filter(|u| !u.is_empty()) {
         let raw = url.to_owned();
         poster = poster.src(move || state.thumbnail_url(&raw));

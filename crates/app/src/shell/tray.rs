@@ -15,7 +15,7 @@ pub fn setup_tray(state: AppState) {
     let active_downloads = computed(move || state.downloads().active_count());
     effect(move || {
         let active = active_downloads.get();
-        let sheet = state;
+        let chrome = state.chrome();
         set_tray(
             tray()
                 .icon(tray_icon_uri())
@@ -24,7 +24,7 @@ pub fn setup_tray(state: AppState) {
                     MenuItem::new("显示 Bango").on_select(super::show_main_window),
                     MenuItem::new("下载中心").on_select(move || {
                         super::show_main_window();
-                        sheet.set_sheet_open(true);
+                        chrome.set_sheet_open(true);
                     }),
                     MenuItem::separator(),
                     MenuItem::new("退出 Bango").on_select(super::quit_app),

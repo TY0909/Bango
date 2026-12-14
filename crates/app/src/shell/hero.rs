@@ -106,12 +106,13 @@ fn compute_detail_poster_rect_with_metrics(
 
 /// Full-window non-interactive overlay driving active Hero transitions.
 pub fn hero_overlay(state: AppState) -> impl IntoElement {
+    let nav = state.nav();
     view()
         .absolute()
         .inset_0()
         .pointer_events(PointerEvents::None)
         .child(dynamic(move || {
-            let Some(flight) = state.active_hero() else {
+            let Some(flight) = nav.active_hero() else {
                 return view().into_element();
             };
 
@@ -124,7 +125,7 @@ pub fn hero_overlay(state: AppState) -> impl IntoElement {
             let id = flight.id;
             spawn(async move {
                 anim.spring(target, spring).await;
-                state.finish_hero(id);
+                nav.finish_hero(id);
             });
 
             let (ww, wh) = (flight.viewport.0.max(1.0), flight.viewport.1.max(1.0));

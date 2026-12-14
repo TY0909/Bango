@@ -31,9 +31,10 @@ use top_bar::top_bar;
 
 /// The window's content: the top bar above the navigation stack.
 pub fn shell(state: AppState) -> impl IntoElement {
-    ui::window_surface(&state.root_ref())
+    let nav = state.nav();
+    ui::window_surface(&nav.root_ref())
         .child(when(
-            move || state.is_home(),
+            move || nav.is_home(),
             move || {
                 view()
                     .flex_col()
@@ -44,7 +45,7 @@ pub fn shell(state: AppState) -> impl IntoElement {
         .child(ui::nav_stack(
             ui::nav_page("home", "新番", screens::home::page(state)),
             each(
-                move || state.routes(),
+                move || nav.routes(),
                 Route::key,
                 move |route, _| route_page(state, route.get_untracked()),
             ),
@@ -69,11 +70,12 @@ pub fn shell(state: AppState) -> impl IntoElement {
 /// Maps one pushed [`Route`] to its [`ui::NavPage`] in the stack.
 fn route_page(state: AppState, route: Route) -> impl IntoElement {
     let key = route.key();
+    let nav = state.nav();
     match route {
         Route::Subscriptions => ui::nav_page(key, "我的订阅", screens::subscriptions::page(state))
-            .on_dismiss(move || state.close_subscriptions()),
+            .on_dismiss(move || nav.close_subscriptions()),
         Route::Search => ui::nav_page(key, "搜索", screens::search::page(state))
-            .on_dismiss(move || state.close_search()),
+            .on_dismiss(move || nav.close_search()),
         Route::SubscriptionDownloads { .. } => {
             ui::nav_page(key, "已下载", screens::subscription_downloads::page(state))
                 .animated(false)
@@ -83,9 +85,9 @@ fn route_page(state: AppState, route: Route) -> impl IntoElement {
             bangumi, preview, ..
         } => ui::nav_page(key, "详情", screens::detail::page(state, bangumi, preview))
             .animated(false)
-            .on_dismiss(move || state.close_detail(bangumi)),
+            .on_dismiss(move || nav.close_detail(bangumi)),
         #[cfg(debug_assertions)]
         Route::Gallery => ui::nav_page(key, "设计系统", screens::gallery::page(state))
-            .on_dismiss(move || state.close_gallery()),
+            .on_dismiss(move || nav.close_gallery()),
     }
 }

@@ -20,6 +20,7 @@ use crate::{
 
 /// The settings dialog.
 pub fn dialog(state: AppState) -> impl IntoElement {
+    let chrome = state.chrome();
     ui::dialog("设置")
         .content(
             view()
@@ -40,9 +41,9 @@ pub fn dialog(state: AppState) -> impl IntoElement {
         .footer(
             ui::button("关闭")
                 .variant(ui::ButtonVariant::Secondary)
-                .on_press(move || state.set_settings_open(false)),
+                .on_press(move || chrome.set_settings_open(false)),
         )
-        .on_cancel(move || state.set_settings_open(false))
+        .on_cancel(move || chrome.set_settings_open(false))
 }
 
 /// A label and its control on one line.
@@ -242,7 +243,7 @@ fn about(state: AppState) -> impl IntoElement {
                     ui::button("关于")
                         .variant(ui::ButtonVariant::Outline)
                         .size(ui::ButtonSize::Sm)
-                        .on_press(move || state.set_dialog_open(true)),
+                        .on_press(move || state.chrome().set_about_open(true)),
                 ),
         ))
         .child(update_status_detail(state))

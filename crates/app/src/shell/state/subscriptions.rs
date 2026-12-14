@@ -91,7 +91,7 @@ impl AppState {
             return;
         };
         self.pending_unsubscribe.set(None);
-        self.remove_routes(|route| {
+        self.nav.remove_routes(|route| {
             matches!(
                 route,
                 super::Route::SubscriptionDownloads { bangumi, group }
@@ -126,8 +126,8 @@ impl AppState {
         self.new_episodes.update(|counts| {
             counts.remove(&(subscription.bangumi_id.get(), subscription.group_id.get()));
         });
-        self.active_hero.set(None);
-        self.push_route(super::Route::SubscriptionDownloads {
+        self.nav.clear_hero();
+        self.nav.push_route(super::Route::SubscriptionDownloads {
             bangumi: subscription.bangumi_id,
             group: subscription.group_id,
         });
@@ -143,7 +143,7 @@ impl AppState {
         self.new_episodes.update(|counts| {
             counts.remove(&(subscription.bangumi_id.get(), subscription.group_id.get()));
         });
-        self.launch_hero_enter(
+        self.nav.launch_hero_enter(
             super::Route::SubscriptionDownloads {
                 bangumi: subscription.bangumi_id,
                 group: subscription.group_id,
@@ -164,28 +164,19 @@ impl AppState {
 
     /// Closes the downloaded episodes page.
     pub fn close_subscription_downloads(&self) {
-        let closing_key = self.routes.with_untracked(|routes| {
-            routes.iter().rev().find_map(|route| match route {
-                super::Route::SubscriptionDownloads { .. } => Some(route.key()),
-                _ => None,
-            })
-        });
+        let closing_key = self.nav.closing_subscription_downloads_key();
         batch(|| {
-            self.remove_routes(|route| matches!(route, super::Route::SubscriptionDownloads { .. }));
+            self.nav
+                .remove_routes(|route| matches!(route, super::Route::SubscriptionDownloads { .. }));
             if let Some(key) = closing_key {
-                self.trigger_hero_exit(&key);
+                self.nav.trigger_hero_exit(&key);
             }
         });
     }
 
     /// The subscription whose downloaded episodes are shown.
     pub fn subscription_downloads(&self) -> Option<Subscription> {
-        let (bangumi, group) = self.routes.with(|routes| {
-            routes.iter().rev().find_map(|route| match route {
-                super::Route::SubscriptionDownloads { bangumi, group } => Some((*bangumi, *group)),
-                _ => None,
-            })
-        })?;
+        let (bangumi, group) = self.nav.top_subscription_downloads()?;
         self.subscriptions.get().get(bangumi, group).cloned()
     }
 

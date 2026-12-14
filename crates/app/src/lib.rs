@@ -30,11 +30,9 @@ pub fn App() -> impl IntoElement {
     // The design system gallery is a development page: no tab, and this
     // shortcut only in a development build.
     #[cfg(debug_assertions)]
-    on_key("mod+shift+d", move |_| state.toggle_gallery());
-    on_key("mod+k", move |_| state.focus_search());
-    on_key("mod+,", move |_| {
-        state.set_settings_open(!state.settings_open())
-    });
+    on_key("mod+shift+d", move |_| state.nav().toggle_gallery());
+    on_key("mod+k", move |_| state.nav().focus_search());
+    on_key("mod+,", move |_| state.chrome().toggle_settings());
     provide_context(state);
     set_quit_mode(QuitMode::Explicit);
     on_reopen(shell::show_main_window);
@@ -62,21 +60,20 @@ pub fn App() -> impl IntoElement {
         }
     });
 
-    let tray_ready = signal(false);
-    let content = move || {
-        if !tray_ready.get_untracked() {
-            tray_ready.set(true);
-            let window = current_window();
-            let close_window = window.clone();
-            window.on_close_press(move |_| close_window.hide());
-            shell::setup_tray(state);
-        }
-        shell::shell(state)
-    };
     let mut attributes = WindowAttributes::default();
     attributes.close_on_press = Some(false);
     app_window()
         .id("main")
         .attributes(attributes)
-        .content(content)
+        .content(main_window)
+}
+
+#[component]
+fn MainWindow() -> impl IntoElement {
+    let state = use_context::<AppState>().unwrap_or_default();
+    let window = current_window();
+    let close_window = window.clone();
+    window.on_close_press(move |_| close_window.hide());
+    shell::setup_tray(state);
+    shell::shell(state)
 }

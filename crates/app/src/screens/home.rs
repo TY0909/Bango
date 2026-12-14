@@ -182,7 +182,7 @@ fn grid(state: AppState, items: Vec<Bangumi>) -> impl IntoElement {
                     None
                 }
             },
-            move |cover_ref| state.open_detail_from(&preview, cover_ref),
+            move |cover_ref| state.nav().open_detail_from(&preview, cover_ref),
         )
     }))
 }

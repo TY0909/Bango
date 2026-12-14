@@ -40,14 +40,11 @@ impl GalleryDemo {
 /// The gallery page.
 pub fn page(state: AppState) -> impl IntoElement {
     let demo = GalleryDemo::new();
+    let nav = state.nav();
     view()
         .size_full()
         .flex_col()
-        .child(super::secondary_header(
-            state,
-            move || state.close_gallery(),
-            None,
-        ))
+        .child(super::secondary_header(state, move || nav.close_gallery()))
         .child(
             scroll().flex_1().w_full().child(
                 view().w_full().items_center().p_6().child(
@@ -380,6 +377,7 @@ fn overlays(demo: GalleryDemo) -> impl IntoElement {
 
 /// Dialog and sheet: the two window-level surfaces.
 fn windows(state: AppState) -> impl IntoElement {
+    let chrome = state.chrome();
     section(
         "窗口级浮层",
         ui::card().child(
@@ -390,12 +388,12 @@ fn windows(state: AppState) -> impl IntoElement {
                 .child(
                     ui::button("打开对话框")
                         .variant(ui::ButtonVariant::Secondary)
-                        .on_press(move || state.set_dialog_open(true)),
+                        .on_press(move || chrome.set_about_open(true)),
                 )
                 .child(
                     ui::button("打开抽屉")
                         .variant(ui::ButtonVariant::Outline)
-                        .on_press(move || state.set_sheet_open(true)),
+                        .on_press(move || chrome.set_sheet_open(true)),
                 ),
         ),
     )

@@ -7,21 +7,20 @@ use crate::{shell::AppState, ui};
 
 /// Every subscription, oldest first.
 pub fn page(state: AppState) -> impl IntoElement {
+    let nav = state.nav();
     view()
         .size_full()
         .flex_col()
-        .child(super::secondary_header_with_trailing(
-            state,
-            move || state.close_subscriptions(),
-            None,
-            ui::icon_button(ui::IconName::Refresh, "检查新剧集")
-                .tooltip("检查新剧集")
-                .disabled_when(move || {
-                    state.subscriptions().is_empty() || state.is_checking_subscriptions()
-                })
-                .on_press(move || state.check_subscriptions_now())
-                .into_element(),
-        ))
+        .child(
+            super::secondary_header(state, move || nav.close_subscriptions()).trailing(
+                ui::icon_button(ui::IconName::Refresh, "检查新剧集")
+                    .tooltip("检查新剧集")
+                    .disabled_when(move || {
+                        state.subscriptions().is_empty() || state.is_checking_subscriptions()
+                    })
+                    .on_press(move || state.check_subscriptions_now()),
+            ),
+        )
         .child(
             scroll().flex_1().w_full().child(
                 view().w_full().items_center().p_6().child(
@@ -108,7 +107,7 @@ fn card(state: AppState, subscription: Subscription) -> impl IntoElement {
             .tooltip("更多操作"),
     )
     .item("查看详情", move || {
-        state.open_detail_group(detail_id, detail_group)
+        state.nav().open_detail_group(detail_id, detail_group)
     })
     .item("自动下载设置", move || {
         state.request_auto_download(&settings)
