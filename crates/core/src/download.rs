@@ -483,7 +483,7 @@ mod tests {
             magnet_info_hash("magnet:?xt=urn:btih:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA").as_deref(),
             Some("0000000000000000000000000000000000000000")
         );
-        // Real AnimeGarden (dmhy) Base32 hash matches Mikan's 40-char Hex hash.
+        // Standard RFC 4648 32-char Base32 BTIH decodes to the canonical 40-char lowercase hex hash.
         assert_eq!(
             magnet_info_hash("magnet:?xt=urn:btih:6PEKWTKYEMWUY5M2YDCV23YSSWHJTSTI").as_deref(),
             Some("f3c8ab4d58232d4c759ac0c55d6f12958e99ca68")

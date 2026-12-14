@@ -16,6 +16,7 @@ pub struct CardMetaOptions {
 /// A card for `bangumi` that captures its cover's [`ElementRef`] and passes it
 /// to `on_press` for shared-element Hero transitions.
 pub fn bangumi_card_hero(
+    state: AppState,
     bangumi: Bangumi,
     options: CardMetaOptions,
     badge: impl Fn() -> Option<(String, ui::BadgeTone)> + 'static,
@@ -33,13 +34,7 @@ pub fn bangumi_card_hero(
         .filter(|u| !u.is_empty())
     {
         let raw = url.to_owned();
-        let app_state = use_context::<AppState>();
-        cover = cover.src(move || {
-            let origin = app_state
-                .map(|s| s.media_origin())
-                .unwrap_or(bango_core::api::BASE_URL);
-            bango_core::api::thumbnail_url_for_origin(&raw, origin)
-        });
+        cover = cover.src(move || state.cover_url(&raw));
     }
 
     let kind = bangumi.kind;

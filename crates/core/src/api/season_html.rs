@@ -86,7 +86,6 @@ fn parse_block(
             kind,
             weekday,
             seasons: vec![season_pair],
-            bgm_id: None,
         });
     }
 }
@@ -215,7 +214,6 @@ mod tests {
         assert_eq!(parsed[0].kind, BangumiKind::Tv);
         assert_eq!(parsed[0].weekday, Some(5));
         assert_eq!(parsed[0].seasons, vec![(2025, 4)]);
-        assert_eq!(parsed[0].bgm_id, None);
 
         assert_eq!(parsed[1].id, 4001);
         assert_eq!(parsed[1].title, "周日番剧");

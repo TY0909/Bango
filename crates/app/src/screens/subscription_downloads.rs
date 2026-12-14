@@ -99,7 +99,7 @@ fn cover_poster(
         .filter(|u| !u.is_empty())
     {
         let raw = url.to_owned();
-        poster = poster.src(move || state.thumbnail_url(&raw));
+        poster = poster.src(move || state.cover_url(&raw));
     }
     poster
 }

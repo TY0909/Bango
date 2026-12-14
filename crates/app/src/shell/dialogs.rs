@@ -31,7 +31,7 @@ pub(super) fn about_dialog(state: AppState) -> impl IntoElement {
                             ui::text(concat!("版本 ", env!("CARGO_PKG_VERSION")))
                                 .tone(ui::TextTone::Muted),
                         )
-                        .child(ui::text("基于 Native Shell 0.8").tone(ui::TextTone::Muted)),
+                        .child(ui::text("基于 Native Shell 0.9").tone(ui::TextTone::Muted)),
                 )
                 .footer(
                     ui::button("关闭")

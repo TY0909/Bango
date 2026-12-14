@@ -169,7 +169,7 @@ pub fn hero_overlay(state: AppState) -> impl IntoElement {
                 .filter(|u| !u.is_empty())
                 .map(|url| -> Box<dyn Fn() -> String> {
                     let raw = url.to_owned();
-                    Box::new(move || state.thumbnail_url(&raw))
+                    Box::new(move || state.cover_url(&raw))
                 });
 
             let flying_poster = ui::hero_poster(dw, dh, src)

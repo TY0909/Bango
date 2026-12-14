@@ -9,7 +9,6 @@ use crate::{
         bangumi_card::{CardMetaOptions, bangumi_card_hero, skeleton_card},
         error_card::error_card,
     },
-    data,
     shell::AppState,
     ui,
 };
@@ -70,10 +69,9 @@ pub fn page(state: AppState) -> impl IntoElement {
     let home = resource(
         || Some(()),
         move |_, _| async move {
-            let fetched = data::catalog::home().await?;
-            state.observe_media_origin(fetched.origin);
-            state.record_home_season(&fetched.data);
-            Ok(fetched.data)
+            let items = state.catalog().home().await?;
+            state.record_home_season(&items);
+            Ok(items)
         },
     );
     let active_tab = signal(HomeTab::Day(Weekday::today()));
@@ -170,6 +168,7 @@ fn grid(state: AppState, items: Vec<Bangumi>) -> impl IntoElement {
         let id = bangumi.id;
         let preview = bangumi.clone();
         bangumi_card_hero(
+            state,
             bangumi,
             options,
             move || {

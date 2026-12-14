@@ -35,7 +35,7 @@ pub struct AppState {
     catalog: Stored<CatalogIndex>,
     catalog_version: Signal<u64>,
     catalog_backfill_started: Stored<bool>,
-    media_origin: Signal<&'static str>,
+    catalog_client: crate::data::catalog::CatalogClient,
     pending_unsubscribe: Signal<Option<Subscription>>,
     pending_auto_download: Signal<Option<Subscription>>,
     new_episodes: Signal<std::collections::HashMap<(u32, u32), usize>>,
@@ -67,7 +67,7 @@ impl AppState {
             catalog: stored(load_catalog_index()),
             catalog_version: signal(0),
             catalog_backfill_started: stored(false),
-            media_origin: signal(bango_core::api::BASE_URL),
+            catalog_client: crate::data::catalog::CatalogClient::new(),
             pending_unsubscribe: signal(None),
             pending_auto_download: signal(None),
             new_episodes: signal(std::collections::HashMap::new()),
@@ -136,24 +136,14 @@ impl AppState {
         self.chrome
     }
 
-    /// Active Mikan origin used for poster cover and thumbnail URLs.
-    pub fn media_origin(&self) -> &'static str {
-        self.media_origin.get()
+    /// Catalog API client handle.
+    pub fn catalog(&self) -> crate::data::catalog::CatalogClient {
+        self.catalog_client
     }
 
-    /// Updates [`Self::media_origin`] when an API response resolved on another
-    /// Mikan origin (e.g. Cloudflare redirect to `https://mikanani.me` overseas).
-    pub fn observe_media_origin(&self, origin: Option<&'static str>) {
-        if let Some(origin) = origin
-            && self.media_origin.get_untracked() != origin
-        {
-            self.media_origin.set(origin);
-        }
-    }
-
-    /// Resolves `raw` into a Mikan thumbnail URL using the active media origin.
-    pub fn thumbnail_url(&self, raw: &str) -> String {
-        bango_core::api::thumbnail_url_for_origin(raw, self.media_origin())
+    /// Resolves a domain cover URL into a displayable thumbnail URL.
+    pub fn cover_url(&self, raw: &str) -> String {
+        self.catalog_client.cover_url(raw)
     }
 
     /// The app's toasts.

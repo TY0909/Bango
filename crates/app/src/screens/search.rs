@@ -112,6 +112,7 @@ fn results_section(
                 let id = item.id;
                 let preview = item.clone();
                 bangumi_card_hero(
+                    state,
                     item,
                     CardMetaOptions::default(),
                     move || {

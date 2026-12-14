@@ -110,16 +110,16 @@ screens ──▶ shell ──▶ ui ──▶ nsh_base ──▶ nsh-core
 
 ## 导航
 
-- 只有一个顶层页面(新番)。订阅、搜索、详情、按订阅的已下载页与开发态设计系统页
-  作为 `Route` 枚举按打开先后保存在 `AppState.routes` 栈中,由 `nav_stack` 动态
-  渲染:`on_dismiss` 按路由弹出,从搜索/已下载进入详情再返回时会回到原页面;详情页
-  提供"返回上一页"和"回到主页"两个动作,其余二级页只有返回。
+- 作为唯一顶层页面的导航栈(`AppState.nav()` / `Nav`)按打开先后保存在 `routes` 中,
+  由 `ui::nav_stack` 动态渲染:`on_dismiss` 按路由弹出,从搜索/已下载进入详情再返回时会回到原页面;详情页
+  提供"返回上一页"和"回到主页"两个动作,其余二级页只有返回。窗口级弹层(设置、关于、下载抽屉)由
+  `AppState.chrome()` / `Chrome` 持有。
 - 顶栏只在首页出现;二级页隐藏顶栏,避免把顶层导航带进下钻流程。
 - 页面的局部状态(详情页的字幕组筛选)由页面自己持有,离开页面即释放,
   不进 `AppState`。
 - 设计系统页没有入口:开发构建用 `Cmd/Ctrl+Shift+D` 打开,演示状态由页面自己持有,
   release 构建完全隔离(`#[cfg(debug_assertions)]`)。
-- 剪贴板写入是异步答案(0.8 的 `Answer<ClipboardWrite>`):成功与失败分别
+- 剪贴板写入是异步答案(0.9 的 `set_clipboard_text` → `Answer<ClipboardWrite>`):成功与失败分别
   用 toast 报告,不假设一定成功。
 
 ## 状态所有权
@@ -128,7 +128,9 @@ screens ──▶ shell ──▶ ui ──▶ nsh_base ──▶ nsh-core
 
 | 状态 | 归属 |
 |---|---|
-| 跨页面、跨窗口(订阅、设置、当前路由) | `shell::AppState` |
+| 跨页面、跨窗口(订阅、设置、目录) | `shell::AppState` |
+| 导航栈、搜索框与 Hero 过渡 | `shell::Nav` (`state.nav()`) |
+| 窗口级浮层开关(设置、关于、下载抽屉) | `shell::Chrome` (`state.chrome()`) |
 | 页面内的临时状态(展开、滚动位置) | 该页面的组件 |
 | 可复用控件的行为状态(开关开合、弹层) | `nsh_base` 的元素 |
 | 跨启动的数据 | 存储(`nsh.json` 的 `dataDir` 下) |
@@ -196,11 +198,13 @@ DISPLAY=:99 import -window root /tmp/shot.png
 
 - 端点 URL、线上 JSON/HTML 的形状(DTO)与映射都在 `bango-core/src/api/`(对接蜜柑计划
   `https://mikanime.tv`),全部是字符串进、领域类型出的纯函数,用固定 fixture 单测。
-- `crates/core/data/mikan_catalog.json` 由 `scripts/fetch_mikan_catalog.py` 一次性抓取生成,
-  作为随二进制打入的只读历史底库;运行时由 `bango-core::catalog::CatalogIndex` 与 `Storage`
-  中的 `catalog.delta` 合并检索。
-- `app/src/data/` 只负责"发请求":用 `nsh_core::prelude::fetch` 拿字节,
-  检查状态码,交给 mapper。它没有自己的解析逻辑。
+- `crates/core/data/mikan_catalog.json` 是冻结提交进仓库的历史底库快照,作为本地全量历史目录的唯一来源(不再维护离线抓取脚本);运行时由 `bango-core::catalog::CatalogIndex` 与 `Storage` 中的 `catalog.delta` 合并检索并增量追平新季度。
+- `app/src/data/catalog.rs` 对外提供单一数据源客户端 `CatalogClient`(`state.catalog()`):负责执行请求、解析响应并把重定向域名探测与封面 URL 解析(`cover_url`)收口在数据层内部,页面层与状态层只消费 `Bangumi` / `Episode` 等领域模型。
+
+### 数据源边界与为什么不提前抽 Trait
+
+- 当前 `BangumiId`、`SubgroupId`、订阅文档与历史底库均以 Mikan ID 为主键;过去切换数据源的迁移成本主要来自不同站点 ID 体系映射与多来源剧集去重,而非 HTTP 传输差异。
+- 在仍只有单一主数据源的阶段,提前引入 `dyn Trait` 只会增加异步装箱与无意义的模板代码;因此目前保持 `CatalogClient` 这一收口良好的具体接缝,等真正需要叠加第二数据源(例如作为特定番剧的剧集补充来源)时再按真实映射与合并需求演进为枚举或 trait。
 - 页面用 `resource` 持有结果:加载中、错误、空、有数据四种状态都在
   界面里,错误有"重试"(`refetch`)。
 

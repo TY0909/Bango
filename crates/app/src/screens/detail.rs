@@ -1,5 +1,4 @@
-//! One bangumi's page: metadata, subtitle groups, and paginated episodes
-//! from Mikan Project (`https://mikanime.tv`).
+//! One bangumi's page: metadata, subtitle groups, and paginated episodes.
 
 use bango_core::{
     ApiError, Bangumi, BangumiId, Episode, SubgroupId, download::subscription_folder_name,
@@ -14,7 +13,7 @@ use crate::{
         error_card::error_card,
         subscribe_button::subscribe_button,
     },
-    data,
+    data::catalog::CatalogClient,
     shell::{AppState, BangumiPreview},
     ui,
 };
@@ -70,13 +69,10 @@ impl DetailEpisodes {
 /// The detail page of `id`: a secondary page with a pinned header.
 pub fn page(state: AppState, id: BangumiId, preview: Option<BangumiPreview>) -> impl IntoElement {
     let route_key = format!("detail-{}", id.get());
+    let catalog = state.catalog();
     let detail = resource(
         move || Some(id),
-        move |id, _| async move {
-            let fetched = data::catalog::detail(id).await?;
-            state.observe_media_origin(fetched.origin);
-            Ok::<_, ApiError>(fetched.data)
-        },
+        move |id, _| async move { catalog.detail(id).await },
     );
     let nav = state.nav();
     // The selected subtitle group: pre-selected from a subscription card if
@@ -97,7 +93,7 @@ pub fn page(state: AppState, id: BangumiId, preview: Option<BangumiPreview>) -> 
             let selected = active_group.get()?;
             Some((bangumi.id, selected))
         },
-        move |(id, gid), _| async move { load_first_episodes(id, gid, ep_state).await },
+        move |(id, gid), _| async move { load_first_episodes(catalog, id, gid, ep_state).await },
     );
 
     view()
@@ -156,12 +152,13 @@ pub fn page(state: AppState, id: BangumiId, preview: Option<BangumiPreview>) -> 
 }
 
 async fn load_first_episodes(
+    catalog: CatalogClient,
     id: BangumiId,
     group_id: SubgroupId,
     ep_state: DetailEpisodes,
 ) -> Result<(), ApiError> {
     let run_id = ep_state.begin();
-    let result = data::catalog::episodes(id, 1, Some(group_id)).await;
+    let result = catalog.episodes(id, 1, Some(group_id)).await;
     if !ep_state.is_current(run_id) {
         return Ok(());
     }
@@ -187,7 +184,12 @@ async fn load_first_episodes(
     }
 }
 
-fn load_more_episodes(id: BangumiId, group_id: SubgroupId, ep_state: DetailEpisodes) {
+fn load_more_episodes(
+    catalog: CatalogClient,
+    id: BangumiId,
+    group_id: SubgroupId,
+    ep_state: DetailEpisodes,
+) {
     if ep_state.loading.get_untracked() || ep_state.loading_more.get_untracked() {
         return;
     }
@@ -199,7 +201,7 @@ fn load_more_episodes(id: BangumiId, group_id: SubgroupId, ep_state: DetailEpiso
     });
     ep_state.owner.run(|| {
         spawn(async move {
-            let result = data::catalog::episodes(id, page_num, Some(group_id)).await;
+            let result = catalog.episodes(id, page_num, Some(group_id)).await;
             if !ep_state.is_current(run_id) {
                 return;
             }
@@ -296,7 +298,7 @@ fn episodes_section(
         return ui::empty_state(
             ui::IconName::Download,
             "还没有找到资源",
-            "蜜柑计划暂未收录这部番剧的 BT 资源。",
+            "当前数据源暂未收录这部番剧的 BT 资源。",
         )
         .into_element();
     }
@@ -390,7 +392,7 @@ fn episodes_section(
                     ui::empty_state(
                         ui::IconName::Download,
                         "还没有找到资源",
-                        "蜜柑计划暂未收录这部番剧的 BT 资源。",
+                        "当前数据源暂未收录这部番剧的 BT 资源。",
                     )
                 },
             ))
@@ -466,7 +468,7 @@ fn episodes_section(
                         .disabled_when(move || ep_state.loading_more.get())
                         .on_press(move || {
                             if let Some(gid) = active_group.get_untracked() {
-                                load_more_episodes(id, gid, ep_state);
+                                load_more_episodes(state.catalog(), id, gid, ep_state);
                             }
                         })
                 }))
@@ -522,7 +524,7 @@ fn poster_box(state: AppState, route_key: String, cover_url: Option<&str>) -> im
         ui::poster(ui::PosterSize::Detail).hidden_when(move || nav.is_hero_entering(&route_key));
     if let Some(url) = cover_url.map(str::trim).filter(|u| !u.is_empty()) {
         let raw = url.to_owned();
-        poster = poster.src(move || state.thumbnail_url(&raw));
+        poster = poster.src(move || state.cover_url(&raw));
     }
     poster
 }

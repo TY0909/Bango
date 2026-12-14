@@ -252,7 +252,7 @@ impl AppState {
                 let state = *self;
                 self.root_owner.run(|| {
                     spawn(async move {
-                        match crate::data::catalog::subscription_episodes(&current).await {
+                        match state.catalog().subscription_episodes(&current).await {
                             Ok(episodes) => state.backfill_existing(current, episodes),
                             Err(_) => state.toasts().show("获取已有剧集失败，请稍后重试"),
                         }
@@ -369,7 +369,7 @@ impl AppState {
                 else {
                     continue;
                 };
-                match crate::data::catalog::subscription_episodes(&current).await {
+                match state.catalog().subscription_episodes(&current).await {
                     Ok(episodes) => {
                         succeeded += 1;
                         let (new_count, added) = state.apply_auto_check(current, episodes);

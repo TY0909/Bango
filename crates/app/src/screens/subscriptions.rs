@@ -92,7 +92,7 @@ fn card(state: AppState, subscription: Subscription) -> impl IntoElement {
         .filter(|u| !u.is_empty())
     {
         let raw = url.to_owned();
-        cover = cover.src(move || state.thumbnail_url(&raw));
+        cover = cover.src(move || state.cover_url(&raw));
     }
 
     let body = ui::interactive_card(format!("{} 已下载剧集", subscription.bangumi_title))

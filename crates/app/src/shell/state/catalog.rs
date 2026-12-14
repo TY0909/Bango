@@ -46,7 +46,7 @@ impl AppState {
                 self.root_owner.run(|| {
                     spawn(async move {
                         for season in missing {
-                            match crate::data::catalog::season_entries(season).await {
+                            match state.catalog().season_entries(season).await {
                                 Ok(entries) => state.merge_backfilled_season(season, &entries),
                                 Err(_) => break,
                             }

@@ -43,9 +43,6 @@ pub struct CatalogEntry {
     /// Seasons this entry belongs to as `(year, 1..=4)`, sorted newest first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub seasons: Vec<(i32, u8)>,
-    /// Reserved Bangumi.tv subject id for future cross-source linking (unused).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub bgm_id: Option<u32>,
 }
 
 impl CatalogEntry {
@@ -74,7 +71,6 @@ impl CatalogEntry {
             kind: bangumi.kind,
             weekday: bangumi.broadcast_day.map(Weekday::number),
             seasons,
-            bgm_id: None,
         }
     }
 
@@ -127,9 +123,6 @@ impl CatalogEntry {
             self.weekday = Some(day);
         } else if matches!(incoming.kind, BangumiKind::Movie | BangumiKind::Ova) {
             self.weekday = None;
-        }
-        if let Some(bgm_id) = incoming.bgm_id {
-            self.bgm_id = Some(bgm_id);
         }
         self.seasons.extend_from_slice(&incoming.seasons);
         sort_and_dedup_seasons(&mut self.seasons);
@@ -502,7 +495,6 @@ mod tests {
             kind: BangumiKind::Tv,
             weekday: Some(6),
             seasons: vec![(2016, 2)],
-            bgm_id: None,
         };
         assert!(!index.upsert_entries(&[identical], None));
         assert_eq!(index.delta_len(), 0);
@@ -528,7 +520,6 @@ mod tests {
         assert_eq!(index.synced_season(), next_season);
 
         let encoded = index.encode_delta().expect("encodes delta");
-        assert!(!encoded.contains("bgm_id"));
 
         let (reloaded, broken) = CatalogIndex::from_seed_and_delta(sample_seed(), Some(&encoded));
         assert!(!broken);
@@ -548,7 +539,7 @@ mod tests {
     }
 
     #[test]
-    fn computes_missing_seasons_and_preserves_reserved_bgm_id_in_serde() {
+    fn computes_missing_seasons() {
         let (index, _) = CatalogIndex::from_seed_and_delta(sample_seed(), None);
         assert!(
             index
@@ -573,15 +564,6 @@ mod tests {
                 .missing_seasons(Season::new(2030, SeasonName::Autumn))
                 .len(),
             MAX_BACKFILL_SEASONS
-        );
-
-        let raw = r#"{"id":1,"title":"Test","kind":"tv","seasons":[[2026,4]],"bgm_id":551918}"#;
-        let entry: CatalogEntry = serde_json::from_str(raw).expect("parses reserved bgm_id");
-        assert_eq!(entry.bgm_id, Some(551918));
-        assert!(
-            serde_json::to_string(&entry)
-                .unwrap()
-                .contains("\"bgm_id\":551918")
         );
     }
 
