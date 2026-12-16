@@ -116,8 +116,13 @@ jobs:
           "$env:USERPROFILE\.local\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
 
       - name: Package application
+        shell: bash
         run: |
+          set -euo pipefail
           nsh --version
+          mkdir -p .nsh/rust .nsh/rust-describe
+          cp Cargo.lock .nsh/rust/Cargo.lock
+          cp Cargo.lock .nsh/rust-describe/Cargo.lock
           nsh package --target ${{ matrix.target }}
 
       - name: Collect release assets (Linux)
