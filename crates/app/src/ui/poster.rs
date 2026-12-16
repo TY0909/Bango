@@ -110,12 +110,7 @@ impl IntoElement for Poster {
                 .items_center()
                 .justify_center();
             frame = match self.src {
-                Some(src) => frame.child(
-                    image(src)
-                        .size_full()
-                        .object_fit(ResizeMode::Cover)
-                        .fade_duration(tokens::motion_base()),
-                ),
+                Some(src) => frame.child(image(src).size_full().object_fit(ResizeMode::Cover)),
                 None => frame.child(poster_placeholder()),
             };
         }

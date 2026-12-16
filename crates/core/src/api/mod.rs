@@ -26,6 +26,9 @@ pub const BASE_URL: &str = "https://mikanime.tv";
 /// when `mikanime.tv` redirects across origins.
 pub const MIRROR_BASE_URL: &str = "https://mikanani.me";
 
+/// Schema version of the persisted `catalog.origin` document.
+pub const ORIGIN_VERSION: u32 = 1;
+
 /// Default page size requested from `/api/v1/bangumi/{id}/episodes`.
 pub const EPISODES_PAGE_SIZE: usize = 50;
 
@@ -83,6 +86,42 @@ pub fn origin_from_url(url: &str) -> Option<&'static str> {
         }
     }
     None
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct OriginDoc<'a> {
+    #[serde(default)]
+    version: u32,
+    origin: &'a str,
+}
+
+#[derive(serde::Deserialize)]
+struct OwnedOriginDoc {
+    #[serde(default)]
+    version: u32,
+    origin: String,
+}
+
+/// Encodes the active Mikan origin into a versioned JSON document.
+pub fn encode_origin(origin: &str) -> Result<String, serde_json::Error> {
+    serde_json::to_string(&OriginDoc {
+        version: ORIGIN_VERSION,
+        origin,
+    })
+}
+
+/// Decodes a persisted Mikan origin document, rejecting mismatched versions
+/// or unknown origins so invalid values are quarantined safely.
+pub fn decode_origin(json: &str) -> Result<&'static str, serde_json::Error> {
+    let doc: OwnedOriginDoc = serde_json::from_str(json)?;
+    if doc.version != ORIGIN_VERSION {
+        return Err(serde::de::Error::custom(format!(
+            "catalog origin from version {} (this app reads version {ORIGIN_VERSION})",
+            doc.version
+        )));
+    }
+    origin_from_url(&doc.origin)
+        .ok_or_else(|| serde::de::Error::custom("unrecognized Mikan origin"))
 }
 
 /// Joins a catalog path (`/images/a.jpg`) to [`BASE_URL`] and rewrites legacy
@@ -221,3 +260,20 @@ impl fmt::Display for ApiError {
 }
 
 impl std::error::Error for ApiError {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn encodes_and_decodes_persisted_origin() {
+        let domestic = encode_origin(BASE_URL).expect("encodes domestic");
+        assert_eq!(decode_origin(&domestic).expect("decodes"), BASE_URL);
+
+        let mirror = encode_origin(MIRROR_BASE_URL).expect("encodes mirror");
+        assert_eq!(decode_origin(&mirror).expect("decodes"), MIRROR_BASE_URL);
+
+        assert!(decode_origin(r#"{"version":99,"origin":"https://mikanani.me"}"#).is_err());
+        assert!(decode_origin(r#"{"version":1,"origin":"https://evil.example"}"#).is_err());
+    }
+}

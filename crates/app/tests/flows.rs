@@ -232,14 +232,22 @@ fn local_search_finds_seed_and_persists_current_season_offline() {
     assert!(delta.contains("999001"), "delta: {delta}");
     drop(app);
 
-    // Restart completely offline: persisted current-season item remains searchable.
+    // Restart completely offline: persisted home cache renders immediately
+    // without network errors, and persisted current-season item remains searchable.
     let mut offline_app = start_with_storage(
         storage,
         Arc::new(StubNetwork::new(Vec::<(String, StubResponse)>::new())),
     );
     offline_app
-        .wait_for("载入失败")
-        .expect("offline home shows error");
+        .wait_for("星海回响测试新番")
+        .expect("cached home renders offline immediately");
+    assert!(
+        offline_app
+            .screen()
+            .accessibility_state("载入失败")
+            .is_err(),
+        "cached home must not show error offline"
+    );
     offline_app
         .type_text("label:搜索番剧", "星海回响")
         .expect("types offline search query");
@@ -249,6 +257,120 @@ fn local_search_finds_seed_and_persists_current_season_offline() {
     offline_app
         .wait_for("星海回响测试新番")
         .expect("persisted delta survives restart and works offline");
+}
+
+#[test]
+fn home_cache_ttl_and_origin_persistence_handle_fresh_stale_and_broken_docs() {
+    let base = bango_core::api::BASE_URL;
+    let today = bango_core::Weekday::today();
+    let season = bango_core::Season::current();
+    let make_cache = |fetched_at_unix: i64, title: &str| {
+        bango_core::home_cache::encode(&bango_core::HomeCache {
+            fetched_at_unix,
+            season,
+            items: vec![bango_core::Bangumi {
+                id: bango_core::BangumiId::new(4111),
+                title: title.to_owned(),
+                original_title: None,
+                kind: bango_core::BangumiKind::Tv,
+                cover_url: Some("/images/Bangumi/202610/frieren.jpg".to_owned()),
+                broadcast_day: Some(today),
+                start_date: None,
+                updated_at: None,
+                description: None,
+                seasons: vec![season],
+                groups: Vec::new(),
+            }],
+        })
+        .expect("encodes cache")
+    };
+
+    // 1. Fresh home cache makes 0 HTTP requests on startup.
+    let now_unix = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |duration| duration.as_secs() as i64);
+    let fresh_storage =
+        MemoryStorage::new([("home.cache".to_owned(), make_cache(now_unix, "缓存芙莉莲"))]);
+    let fresh_network = Arc::new(StubNetwork::new(Vec::<(String, StubResponse)>::new()));
+    let mut fresh_app = start_with_storage(fresh_storage, fresh_network.clone());
+    fresh_app
+        .wait_for("缓存芙莉莲")
+        .expect("fresh cache renders immediately");
+    assert_eq!(
+        fresh_network.requests().len(),
+        0,
+        "fresh home.cache must not issue GET /api/v1/bangumi on startup"
+    );
+    drop(fresh_app);
+
+    // 2. Stale cache (>= 6h) renders cached item first, then silently refreshes in background.
+    let stale_time = now_unix - bango_core::home_cache::HOME_CACHE_TTL_SECS - 3600;
+    let stale_storage = MemoryStorage::new([(
+        "home.cache".to_owned(),
+        make_cache(stale_time, "旧缓存番剧"),
+    )]);
+    let stale_network = Arc::new(StubNetwork::new([(
+        format!("GET {base}/api/v1/bangumi"),
+        json(&home_json()),
+    )]));
+    let mut stale_app = start_with_storage(stale_storage.clone(), stale_network.clone());
+    stale_app
+        .wait_for("葬送的芙莉莲")
+        .expect("stale cache triggers background refresh and updates listing");
+    assert_eq!(
+        stale_network.requests().len(),
+        1,
+        "stale home.cache triggers one background refresh"
+    );
+    drop(stale_app);
+
+    // 3. Stale cache offline continues showing cached items without falling back to error_card.
+    let stale_offline_storage = MemoryStorage::new([(
+        "home.cache".to_owned(),
+        make_cache(stale_time, "离线兜底旧缓存"),
+    )]);
+    let mut stale_offline_app = start_with_storage(
+        stale_offline_storage,
+        Arc::new(StubNetwork::new(Vec::<(String, StubResponse)>::new())),
+    );
+    stale_offline_app
+        .wait_for("离线兜底旧缓存")
+        .expect("offline stale cache remains visible");
+    assert!(
+        stale_offline_app
+            .screen()
+            .accessibility_state("载入失败")
+            .is_err(),
+        "cached listing must suppress error_card when background refresh fails"
+    );
+    drop(stale_offline_app);
+
+    // 4. Unreadable home.cache and catalog.origin documents are quarantined to *.broken.
+    let broken_storage = MemoryStorage::new([
+        ("home.cache".to_owned(), "{broken-home".to_owned()),
+        ("catalog.origin".to_owned(), "{broken-origin".to_owned()),
+    ]);
+    let mut broken_app = start_with_storage(
+        broken_storage.clone(),
+        Arc::new(StubNetwork::new([(
+            format!("GET {base}/api/v1/bangumi"),
+            json(&home_json()),
+        )])),
+    );
+    broken_app
+        .wait_for("葬送的芙莉莲")
+        .expect("recovers with network fetch when home.cache is broken");
+    let entries = broken_storage.entries();
+    assert_eq!(
+        entries.get("home.cache.broken").map(String::as_str),
+        Some("{broken-home"),
+        "broken home.cache is quarantined: {entries:?}"
+    );
+    assert_eq!(
+        entries.get("catalog.origin.broken").map(String::as_str),
+        Some("{broken-origin"),
+        "broken catalog.origin is quarantined: {entries:?}"
+    );
 }
 
 #[test]

@@ -1,13 +1,17 @@
 //! Subscriptions: what is followed, its automatic downloads and how the
 //! document is kept.
 
+use std::{collections::BTreeSet, time::Duration};
+
 use bango_core::{
     AutoDownloadMode, BangumiId, SubgroupId, Subscription, Subscriptions,
-    subscriptions::{self as subscription_store, select_episodes_for_auto},
+    subscriptions::{
+        self as subscription_store, episode_tracking_key, plan_subscription_check,
+        select_episodes_for_auto,
+    },
 };
 use nsh_core::prelude::*;
 use nsh_core::storage::Storage;
-use std::time::Duration;
 
 use super::AppState;
 
@@ -46,7 +50,8 @@ impl AppState {
             .sum()
     }
 
-    /// Subscribes to `subscription`; says so.
+    /// Subscribes to `subscription`; says so, and triggers a debounced check
+    /// when automatic downloading is active for it.
     pub fn subscribe(&self, subscription: &Subscription) {
         let mut all = self.subscriptions.get();
         if !all.add(subscription.clone()) {
@@ -56,6 +61,14 @@ impl AppState {
         if self.keep_subscriptions(&all) {
             self.toasts()
                 .show(format!("已订阅「{}」", subscription.group_name));
+            if subscription.is_auto_active(&self.auto_download_prefs()) {
+                let state = *self;
+                self.root_owner.run(|| {
+                    set_timeout(Duration::from_secs(2), move || {
+                        state.check_subscriptions();
+                    });
+                });
+            }
         } else {
             self.toasts().show("订阅未能保存");
         }
@@ -271,14 +284,11 @@ impl AppState {
 
     /// Downloads existing episodes matching `subscription`'s effective rules
     /// (deduplicated per episode) that are not already active, in the
-    /// completed ledger, or already present on disk, and advances the baseline.
+    /// completed ledger, or already present on disk, and records processed keys.
     fn backfill_existing(&self, subscription: Subscription, episodes: Vec<bango_core::Episode>) {
         let folder = self.subscription_folder(&subscription);
-        let local_episodes = crate::data::library::local_episode_labels(&folder);
-        let latest = episodes
-            .iter()
-            .filter_map(|episode| episode.published_at.clone())
-            .max();
+        let (local_episodes, has_unnumbered_video) =
+            crate::data::library::local_episode_state(&folder);
         let global_prefs = self.auto_download_prefs();
         let selected = select_episodes_for_auto(
             &episodes,
@@ -289,19 +299,31 @@ impl AppState {
         );
         let mut added = 0usize;
         let mut skipped = 0usize;
+        let mut handled_keys = BTreeSet::new();
         for episode in selected {
             let Some(magnet) = episode.magnet.clone() else {
                 continue;
             };
-            let on_disk = bango_core::release::parse_release(&episode.title)
+            let key = episode_tracking_key(episode);
+            let on_disk = match bango_core::release::parse_release(&episode.title)
                 .episode
-                .is_some_and(|ep| local_episodes.contains(&ep));
+                .as_deref()
+            {
+                Some(ep) => local_episodes.contains(ep),
+                None => has_unnumbered_video,
+            };
             if on_disk
                 || self.downloads().task_for_magnet(&magnet).is_some()
-                || self.downloads().completed_for_magnet(&magnet).is_some()
+                || self.downloads().has_completed_magnet(&magnet)
             {
+                if let Some(key) = key {
+                    handled_keys.insert(key);
+                }
                 skipped += 1;
                 continue;
+            }
+            if let Some(key) = key {
+                handled_keys.insert(key);
             }
             self.downloads().add_episode(
                 episode.title.clone(),
@@ -311,8 +333,8 @@ impl AppState {
             );
             added += 1;
         }
-        if let Some(latest) = latest {
-            self.remember_auto_since(&subscription, latest);
+        if !handled_keys.is_empty() {
+            self.remember_handled_episodes(&subscription, handled_keys);
         }
         if added > 0 {
             self.toasts()
@@ -329,10 +351,9 @@ impl AppState {
         self.auto_checking.get()
     }
 
-    /// Checks every subscription for episodes newer than its last check.
-    /// The first check only records the newest episode; later ones download
-    /// what the automatic rules accept, and every subscription gets the new
-    /// episode badge.
+    /// Checks every subscription against its persisted handled episodes and
+    /// local library progress, downloading any missing matching episodes and
+    /// updating the unseen new episode badge.
     pub fn check_subscriptions(&self) {
         self.run_subscription_check(false);
     }
@@ -398,84 +419,59 @@ impl AppState {
         });
     }
 
-    /// Judges one subscription's fetched episodes against its effective rules,
-    /// returning `(new_count, added)`.
+    /// Judges one subscription's fetched episodes against its effective rules
+    /// and persisted `handled_episodes`, returning `(new_count, added)`.
     fn apply_auto_check(
         &self,
         subscription: Subscription,
         episodes: Vec<bango_core::Episode>,
     ) -> (usize, usize) {
-        let Some(latest) = episodes
-            .iter()
-            .filter_map(|episode| episode.published_at.clone())
-            .max()
-        else {
-            return (0, 0);
-        };
-        let Some(since) = subscription.auto_since.clone() else {
-            self.remember_auto_since(&subscription, latest);
-            return (0, 0);
-        };
-        let newer_episodes: Vec<bango_core::Episode> = episodes
-            .into_iter()
-            .filter(|episode| {
-                episode
-                    .published_at
-                    .as_deref()
-                    .is_some_and(|published| published > since.as_str())
-            })
-            .collect();
-        let new_count = newer_episodes.len();
-        let mut added = 0usize;
+        let folder = self.subscription_folder(&subscription);
+        let (local_labels, has_unnumbered_video) =
+            crate::data::library::local_episode_state(&folder);
         let global_prefs = self.auto_download_prefs();
-        if new_count > 0 && subscription.is_auto_active(&global_prefs) {
-            let folder = self.subscription_folder(&subscription);
-            let local_episodes = crate::data::library::local_episode_labels(&folder);
-            let selected = select_episodes_for_auto(
-                &newer_episodes,
-                subscription.effective_mode(),
-                &subscription.auto_download_include,
-                &subscription.auto_download_exclude,
-                &global_prefs,
+        let plan = plan_subscription_check(
+            &subscription,
+            &episodes,
+            &global_prefs,
+            &local_labels,
+            has_unnumbered_video,
+            |episode| {
+                episode.magnet.as_deref().is_some_and(|magnet| {
+                    self.downloads().task_for_magnet(magnet).is_some()
+                        || self.downloads().has_completed_magnet(magnet)
+                })
+            },
+        );
+        let mut added = 0usize;
+        for episode in plan.to_download {
+            let Some(magnet) = episode.magnet.clone() else {
+                continue;
+            };
+            self.downloads().add_episode(
+                episode.title.clone(),
+                magnet,
+                episode.torrent.clone(),
+                folder.clone(),
             );
-            for episode in selected {
-                let Some(magnet) = episode.magnet.clone() else {
-                    continue;
-                };
-                let on_disk = bango_core::release::parse_release(&episode.title)
-                    .episode
-                    .is_some_and(|ep| local_episodes.contains(&ep));
-                if on_disk
-                    || self.downloads().task_for_magnet(&magnet).is_some()
-                    || self.downloads().completed_for_magnet(&magnet).is_some()
-                {
-                    continue;
-                }
-                self.downloads().add_episode(
-                    episode.title.clone(),
-                    magnet,
-                    episode.torrent.clone(),
-                    folder.clone(),
-                );
-                added += 1;
-            }
+            added += 1;
         }
-        if new_count > 0 {
+        if !plan.newly_handled.is_empty() {
+            self.remember_handled_episodes(&subscription, plan.newly_handled);
+        }
+        if plan.new_badge_count > 0 {
             let key = (subscription.bangumi_id.get(), subscription.group_id.get());
             self.new_episodes.update(|counts| {
-                *counts.entry(key).or_insert(0) += new_count;
+                *counts.entry(key).or_insert(0) += plan.new_badge_count;
             });
         }
-        if latest > since {
-            self.remember_auto_since(&subscription, latest);
-        }
-        (new_count, added)
+        (plan.new_badge_count, added)
     }
 
-    /// Keeps the newest already-seen episode of an automatic subscription.
-    fn remember_auto_since(&self, subscription: &Subscription, latest: String) {
+    /// Records processed episode keys for `subscription` and persists them.
+    fn remember_handled_episodes(&self, subscription: &Subscription, keys: BTreeSet<String>) {
         let mut all = self.subscriptions.get();
-        if all.set_auto_since(subscription.bangumi_id, subscription.group_id, Some(latest)) {
+        if all.record_handled_episodes(subscription.bangumi_id, subscription.group_id, keys) {
             self.subscriptions.set(all.clone());
             let _ = self.keep_subscriptions(&all);
         }

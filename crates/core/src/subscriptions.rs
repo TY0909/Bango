@@ -5,19 +5,19 @@
 //! lookup and a write one value; its version lets a later format change
 //! migrate instead of guessing.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    download::subscription_folder_name,
+    download::{magnet_info_hash, subscription_folder_name},
     model::{BangumiId, Episode, SubgroupId},
     release::{ReleaseLanguage, parse_release},
     settings::{AutoDownloadPrefs, FormatPref, LanguagePref, ResolutionPref},
 };
 
 /// The version of the document [`encode`] writes.
-pub const VERSION: u32 = 3;
+pub const VERSION: u32 = 4;
 
 /// How a subscription decides which new episodes to download automatically.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -95,10 +95,12 @@ pub struct Subscription {
     /// automatically.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub auto_download_exclude: String,
-    /// The newest episode already seen by automatic downloading; `None`
-    /// until its first check establishes the baseline.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub auto_since: Option<String>,
+    /// Canonical keys of episodes already processed (queued for automatic
+    /// download, already found locally/in completed history, or notified when
+    /// automatic downloading is off), e.g. `"第 10 话"`, `"剧场版"`, or
+    /// `"btih:<40-hex>"`.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub handled_episodes: BTreeSet<String>,
 }
 
 impl Subscription {
@@ -122,7 +124,7 @@ impl Subscription {
             auto_download_mode: Some(AutoDownloadMode::Inherit),
             auto_download_include: String::new(),
             auto_download_exclude: String::new(),
-            auto_since: None,
+            handled_episodes: BTreeSet::new(),
         }
     }
 
@@ -200,6 +202,9 @@ pub fn matches_rules(title: &str, include: &str, exclude: &str) -> bool {
 /// tagged release exists for the same episode.
 pub fn score_global_prefs(title: &str, prefs: &AutoDownloadPrefs) -> Option<i32> {
     let parsed = parse_release(title);
+    if parsed.is_batch {
+        return None;
+    }
     let mut score = 0;
 
     if prefs.language != LanguagePref::Any
@@ -353,6 +358,100 @@ pub fn select_episodes_for_auto<'a>(
         .collect()
 }
 
+/// Canonical tracking key for an episode release: parsed episode label when
+/// available (e.g. `"第 10 话"`, `"剧场版"`), otherwise `"btih:<hash>"`,
+/// otherwise `"title:<trimmed title>"`.
+pub fn episode_tracking_key(episode: &Episode) -> Option<String> {
+    if let Some(ep) = parse_release(&episode.title).episode {
+        return Some(ep);
+    }
+    if let Some(hash) = episode.magnet.as_deref().and_then(magnet_info_hash) {
+        return Some(format!("btih:{hash}"));
+    }
+    let trimmed = episode.title.trim();
+    (!trimmed.is_empty()).then(|| format!("title:{trimmed}"))
+}
+
+/// Output of planning one subscription's update check via set difference
+/// against `subscription.handled_episodes`, local disk files, and active/completed
+/// torrent records.
+#[derive(Debug, Default)]
+pub struct AutoCheckPlan<'a> {
+    /// Matching episodes to queue into the torrent engine now.
+    pub to_download: Vec<&'a Episode>,
+    /// Keys to record into `subscription.handled_episodes`.
+    pub newly_handled: BTreeSet<String>,
+    /// Unseen episode count to add to the UI `"X 新"` badge.
+    pub new_badge_count: usize,
+}
+
+/// Computes which fetched `episodes` need to be downloaded or recorded as
+/// handled for `subscription` by comparing against `handled_episodes`, local
+/// disk progress, and active/completed torrent records.
+pub fn plan_subscription_check<'a>(
+    subscription: &Subscription,
+    episodes: &'a [Episode],
+    global: &AutoDownloadPrefs,
+    local_episode_labels: &HashSet<String>,
+    has_unnumbered_local_video: bool,
+    is_in_engine_or_history: impl Fn(&Episode) -> bool,
+) -> AutoCheckPlan<'a> {
+    let mut plan = AutoCheckPlan::default();
+    let is_on_disk = |episode: &Episode| match parse_release(&episode.title).episode.as_deref() {
+        Some(ep) => local_episode_labels.contains(ep),
+        None => has_unnumbered_local_video,
+    };
+
+    if subscription.is_auto_active(global) {
+        let selected = select_episodes_for_auto(
+            episodes,
+            subscription.effective_mode(),
+            &subscription.auto_download_include,
+            &subscription.auto_download_exclude,
+            global,
+        );
+        for episode in selected {
+            let Some(key) = episode_tracking_key(episode) else {
+                continue;
+            };
+            if subscription.handled_episodes.contains(&key) {
+                continue;
+            }
+            if is_on_disk(episode) || is_in_engine_or_history(episode) {
+                plan.newly_handled.insert(key);
+                continue;
+            }
+            if episode.magnet.is_none() {
+                continue;
+            }
+            plan.newly_handled.insert(key);
+            plan.to_download.push(episode);
+            plan.new_badge_count += 1;
+        }
+    } else {
+        let mut seen_in_feed = HashSet::new();
+        for episode in episodes {
+            if parse_release(&episode.title).is_batch {
+                continue;
+            }
+            let Some(key) = episode_tracking_key(episode) else {
+                continue;
+            };
+            if !seen_in_feed.insert(key.clone()) || subscription.handled_episodes.contains(&key) {
+                continue;
+            }
+            if is_on_disk(episode) || is_in_engine_or_history(episode) {
+                plan.newly_handled.insert(key);
+                continue;
+            }
+            plan.newly_handled.insert(key);
+            plan.new_badge_count += 1;
+        }
+    }
+
+    plan
+}
+
 /// Every subscription, in the order they were made.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Subscriptions {
@@ -435,13 +534,17 @@ impl Subscriptions {
         true
     }
 
-    /// Records the newest episode an automatic check has seen.
-    pub fn set_auto_since(
+    /// Records `keys` as processed for `(bangumi, group)`; returns `true`
+    /// when at least one new key was inserted.
+    pub fn record_handled_episodes<I>(
         &mut self,
         bangumi: BangumiId,
         group: SubgroupId,
-        since: Option<String>,
-    ) -> bool {
+        keys: I,
+    ) -> bool
+    where
+        I: IntoIterator<Item = String>,
+    {
         let Some(entry) = self
             .entries
             .iter_mut()
@@ -449,8 +552,13 @@ impl Subscriptions {
         else {
             return false;
         };
-        entry.auto_since = since;
-        true
+        let mut changed = false;
+        for key in keys {
+            if entry.handled_episodes.insert(key) {
+                changed = true;
+            }
+        }
+        changed
     }
 }
 
@@ -472,13 +580,14 @@ pub fn encode(subscriptions: &Subscriptions) -> Result<String, serde_json::Error
     serde_json::to_string(&document)
 }
 
-/// Reads a v3 subscriptions document, rejecting unknown or legacy versions so
-/// the caller backs them up as unreadable instead of mixing schemas.
+/// Reads a v4 (or migrates a v3) subscriptions document, rejecting unknown or
+/// older versions so the caller backs them up as unreadable instead of mixing
+/// schemas.
 pub fn decode(json: &str) -> Result<Subscriptions, serde_json::Error> {
     let document: Document = serde_json::from_str(json)?;
-    if document.version != VERSION {
+    if !matches!(document.version, 3 | VERSION) {
         return Err(serde::de::Error::custom(format!(
-            "subscriptions from version {} (this app reads version {VERSION})",
+            "subscriptions from version {} (this app reads versions 3..={VERSION})",
             document.version
         )));
     }
@@ -606,10 +715,15 @@ mod tests {
             "1080p".to_owned(),
             "720p".to_owned(),
         ));
-        assert!(set.set_auto_since(
+        assert!(set.record_handled_episodes(
             BangumiId::new(10),
             SubgroupId::new(20),
-            Some("2026-10-01".to_owned()),
+            ["第 01 话".to_owned()],
+        ));
+        assert!(!set.record_handled_episodes(
+            BangumiId::new(10),
+            SubgroupId::new(20),
+            ["第 01 话".to_owned()],
         ));
         let found = set
             .get(BangumiId::new(10), SubgroupId::new(20))
@@ -671,5 +785,205 @@ mod tests {
         let custom = select_episodes_for_auto(&eps, AutoDownloadMode::Custom, "繁日", "", &global);
         assert_eq!(custom.len(), 1);
         assert_eq!(custom[0].title, "[Group] 番 - 07 [1080p][繁日][MP4]");
+    }
+
+    fn ep_with_hash(title: &str, hash: &str, published_at: Option<&str>) -> Episode {
+        Episode {
+            title: title.to_owned(),
+            magnet: Some(format!("magnet:?xt=urn:btih:{hash}")),
+            torrent: None,
+            size: None,
+            published_at: published_at.map(str::to_owned),
+            bangumi_id: None,
+            fansub_id: None,
+            fansub_name: None,
+        }
+    }
+
+    #[test]
+    fn migrates_v3_with_auto_since_to_v4() {
+        let v3 = r#"{
+          "version": 3,
+          "subscriptions": [
+            {
+              "bangumi_id": 4064,
+              "bangumi_title": "学生会也有洞！",
+              "group_id": 382,
+              "group_name": "喵萌奶茶屋",
+              "auto_download": false,
+              "auto_download_mode": "inherit",
+              "auto_since": "2026-12-16T00:42:00"
+            }
+          ]
+        }"#;
+        let decoded = decode(v3).expect("v3 migrates cleanly");
+        let sub = decoded
+            .get(BangumiId::new(4064), SubgroupId::new(382))
+            .unwrap();
+        assert!(sub.handled_episodes.is_empty());
+        let encoded = encode(&decoded).expect("encodes v4");
+        assert!(encoded.contains("\"version\":4"), "encoded: {encoded}");
+        assert!(!encoded.contains("auto_since"), "encoded: {encoded}");
+        assert_eq!(decode(&encoded).expect("decodes v4"), decoded);
+    }
+
+    #[test]
+    fn backfills_missing_episodes_skips_batches_and_survives_deleted_files() {
+        let mut sub = Subscription::new(
+            BangumiId::new(4064),
+            "学生会也有洞！",
+            None,
+            SubgroupId::new(382),
+            "喵萌奶茶屋",
+        );
+        let global = AutoDownloadPrefs::default(); // enabled=true, Simplified + 1080p
+        let feed = vec![
+            ep_with_hash(
+                "[喵萌奶茶屋] 学生会也有洞！ [01-12 Fin][1080p][简日]",
+                "1111111111111111111111111111111111111111",
+                Some("2026-12-16T12:00:00"),
+            ),
+            ep_with_hash(
+                "[喵萌奶茶屋] 学生会也有洞！ [10][1080p][繁日双语]",
+                "2222222222222222222222222222222222222222",
+                Some("2026-12-16T00:42:00"),
+            ),
+            ep_with_hash(
+                "[喵萌奶茶屋] 学生会也有洞！ [10][1080p][简日双语]",
+                "3333333333333333333333333333333333333333",
+                Some("2026-12-13T13:45:00"),
+            ),
+            ep_with_hash(
+                "[喵萌奶茶屋] 学生会也有洞！ [09][1080p][简日双语]",
+                "4444444444444444444444444444444444444444",
+                Some("2026-12-06T13:45:00"),
+            ),
+            ep_with_hash(
+                "[喵萌奶茶屋] 学生会也有洞！ [08][1080p][简日双语]",
+                "5555555555555555555555555555555555555555",
+                Some("2026-11-29T13:45:00"),
+            ),
+        ];
+
+        // Case 1: brand new subscription with empty disk backfills 08, 09, 10 Simp, skipping batch.
+        let empty_local = HashSet::new();
+        let fresh_plan =
+            plan_subscription_check(&sub, &feed, &global, &empty_local, false, |_| false);
+        assert_eq!(fresh_plan.to_download.len(), 3);
+        assert_eq!(fresh_plan.new_badge_count, 3);
+        assert!(fresh_plan.newly_handled.contains("第 08 话"));
+        assert!(fresh_plan.newly_handled.contains("第 09 话"));
+        assert!(fresh_plan.newly_handled.contains("第 10 话"));
+
+        // Case 2: local disk has 08 and 09, missing 10; only 10 Simp is queued while 08..10 are recorded.
+        let mut local = HashSet::new();
+        local.insert("第 08 话".to_owned());
+        local.insert("第 09 话".to_owned());
+        let catchup_plan = plan_subscription_check(&sub, &feed, &global, &local, false, |_| false);
+        assert_eq!(catchup_plan.to_download.len(), 1);
+        assert_eq!(
+            catchup_plan.to_download[0].title,
+            "[喵萌奶茶屋] 学生会也有洞！ [10][1080p][简日双语]"
+        );
+        assert_eq!(catchup_plan.new_badge_count, 1);
+        assert!(catchup_plan.newly_handled.contains("第 08 话"));
+        assert!(catchup_plan.newly_handled.contains("第 09 话"));
+        assert!(catchup_plan.newly_handled.contains("第 10 话"));
+
+        // Apply newly_handled, then simulate deleting watched files from disk.
+        sub.handled_episodes.extend(catchup_plan.newly_handled);
+        let after_delete =
+            plan_subscription_check(&sub, &feed, &global, &empty_local, false, |_| false);
+        assert!(after_delete.to_download.is_empty());
+        assert!(after_delete.newly_handled.is_empty());
+        assert_eq!(after_delete.new_badge_count, 0);
+    }
+
+    #[test]
+    fn staggered_traditional_then_simplified_downloads_when_simplified_arrives() {
+        let mut sub = Subscription::new(
+            BangumiId::new(1),
+            "新番",
+            None,
+            SubgroupId::new(10),
+            "字幕组",
+        );
+        let global = AutoDownloadPrefs::default();
+        let local = HashSet::new();
+
+        // Check #1: only Traditional is out -> rejected, not marked handled, 0 badge.
+        let trad_only = vec![ep_with_hash(
+            "[组] 新番 - 10 [1080p][繁日]",
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            Some("2026-12-16T00:00:00"),
+        )];
+        let plan_1 = plan_subscription_check(&sub, &trad_only, &global, &local, false, |_| false);
+        assert!(plan_1.to_download.is_empty());
+        assert!(plan_1.newly_handled.is_empty());
+        assert_eq!(plan_1.new_badge_count, 0);
+
+        // Check #2: Simplified arrives later -> picked and recorded.
+        let with_simp = vec![
+            trad_only[0].clone(),
+            ep_with_hash(
+                "[组] 新番 - 10 [1080p][简日]",
+                "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                Some("2026-12-16T01:00:00"),
+            ),
+        ];
+        let plan_2 = plan_subscription_check(&sub, &with_simp, &global, &local, false, |_| false);
+        assert_eq!(plan_2.to_download.len(), 1);
+        assert_eq!(plan_2.to_download[0].title, "[组] 新番 - 10 [1080p][简日]");
+        assert_eq!(plan_2.new_badge_count, 1);
+        assert!(plan_2.newly_handled.contains("第 10 话"));
+
+        sub.handled_episodes.extend(plan_2.newly_handled);
+        let plan_3 = plan_subscription_check(&sub, &with_simp, &global, &local, false, |_| false);
+        assert!(plan_3.to_download.is_empty());
+        assert_eq!(plan_3.new_badge_count, 0);
+    }
+
+    #[test]
+    fn movie_variants_deduplicate_and_skip_when_local_unnumbered_video_exists() {
+        let sub = Subscription::new(
+            BangumiId::new(4128),
+            "GROTESQQQUE",
+            None,
+            SubgroupId::new(611),
+            "北宇治字幕组",
+        );
+        let global = AutoDownloadPrefs::default();
+        let movies = vec![
+            ep_with_hash(
+                "[北宇治字幕组] GROTESQQQUE [Movie][WebRip][简繁日内封]",
+                "1111111111111111111111111111111111111111",
+                None,
+            ),
+            ep_with_hash(
+                "[北宇治字幕组] GROTESQQQUE [Movie][WebRip][繁日内嵌]",
+                "2222222222222222222222222222222222222222",
+                None,
+            ),
+            ep_with_hash(
+                "[北宇治字幕组] GROTESQQQUE [Movie][WebRip][简日内嵌]",
+                "3333333333333333333333333333333333333333",
+                None,
+            ),
+        ];
+
+        let mut local = HashSet::new();
+        let picked = plan_subscription_check(&sub, &movies, &global, &local, false, |_| false);
+        assert_eq!(picked.to_download.len(), 1);
+        assert_eq!(
+            picked.to_download[0].title,
+            "[北宇治字幕组] GROTESQQQUE [Movie][WebRip][简日内嵌]"
+        );
+
+        // Once the movie file is on disk (parsed as "剧场版"), skip without re-downloading.
+        local.insert("剧场版".to_owned());
+        let already_local =
+            plan_subscription_check(&sub, &movies, &global, &local, false, |_| false);
+        assert!(already_local.to_download.is_empty());
+        assert!(already_local.newly_handled.contains("剧场版"));
     }
 }

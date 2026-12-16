@@ -7,6 +7,10 @@ use bango_core::{
 };
 use nsh_core::platform::HttpRequest;
 use nsh_core::prelude::*;
+use nsh_core::storage::Storage;
+
+const CATALOG_ORIGIN_KEY: &str = "catalog.origin";
+const BROKEN_CATALOG_ORIGIN_KEY: &str = "catalog.origin.broken";
 
 fn json_get(url: String) -> HttpRequest {
     let mut request = HttpRequest::from(url);
@@ -45,10 +49,11 @@ impl Default for CatalogClient {
 }
 
 impl CatalogClient {
-    /// Creates a catalog client rooted at the configured primary origin.
+    /// Creates a catalog client rooted at the last persisted Mikan origin
+    /// (falling back to [`api::BASE_URL`]), archiving unreadable storage values.
     pub fn new() -> Self {
         Self {
-            origin: signal(api::BASE_URL),
+            origin: signal(load_origin()),
         }
     }
 
@@ -67,6 +72,9 @@ impl CatalogClient {
             && self.origin.get_untracked() != observed
         {
             self.origin.set(observed);
+            if let Ok(encoded) = api::encode_origin(observed) {
+                let _ = Storage::set_item(CATALOG_ORIGIN_KEY, encoded);
+            }
         }
         Ok(response.text())
     }
@@ -121,5 +129,18 @@ impl CatalogClient {
             .send_text(html_get(api::season_html_url(season)))
             .await?;
         Ok(api::parse_season_cover_flow(&body, season))
+    }
+}
+
+fn load_origin() -> &'static str {
+    let Some(raw) = Storage::get_item(CATALOG_ORIGIN_KEY) else {
+        return api::BASE_URL;
+    };
+    match api::decode_origin(&raw) {
+        Ok(origin) => origin,
+        Err(_) => {
+            let _ = Storage::set_item(BROKEN_CATALOG_ORIGIN_KEY, raw);
+            api::BASE_URL
+        }
     }
 }

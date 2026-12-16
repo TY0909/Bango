@@ -14,11 +14,28 @@ use bango_core::{
 /// Parsed episode labels (e.g. `"第 09 话"`) for video files already on disk
 /// under `folder`.
 pub fn local_episode_labels(folder: &Path) -> HashSet<String> {
-    downloaded_entries(folder)
-        .into_iter()
-        .filter(|entry| entry.is_video)
-        .filter_map(|entry| parse_release(&entry.name).episode)
-        .collect()
+    local_episode_state(folder).0
+}
+
+/// Scans `folder` once and returns `(episode_labels, has_unnumbered_video)` so
+/// callers can skip both numbered episodes and unnumbered movies/OVAs already on disk.
+pub fn local_episode_state(folder: &Path) -> (HashSet<String>, bool) {
+    let mut labels = HashSet::new();
+    let mut has_unnumbered_video = false;
+    for entry in downloaded_entries(folder) {
+        if !entry.is_video {
+            continue;
+        }
+        match parse_release(&entry.name).episode {
+            Some(ep) => {
+                labels.insert(ep);
+            }
+            None => {
+                has_unnumbered_video = true;
+            }
+        }
+    }
+    (labels, has_unnumbered_video)
 }
 
 /// One row of a subscription's downloaded list.

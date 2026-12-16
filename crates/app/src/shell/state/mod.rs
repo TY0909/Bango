@@ -19,7 +19,7 @@ pub use chrome::Chrome;
 pub use nav::{Nav, Route};
 pub use updater::UpdateStatus;
 
-use catalog::load_catalog_index;
+use catalog::{load_catalog_index, load_home_cache};
 use settings::load_settings;
 use subscriptions::load_subscriptions;
 
@@ -35,6 +35,7 @@ pub struct AppState {
     catalog: Stored<CatalogIndex>,
     catalog_version: Signal<u64>,
     catalog_backfill_started: Stored<bool>,
+    home_cache: Stored<Option<bango_core::HomeCache>>,
     catalog_client: crate::data::catalog::CatalogClient,
     pending_unsubscribe: Signal<Option<Subscription>>,
     pending_auto_download: Signal<Option<Subscription>>,
@@ -67,6 +68,7 @@ impl AppState {
             catalog: stored(load_catalog_index()),
             catalog_version: signal(0),
             catalog_backfill_started: stored(false),
+            home_cache: stored(load_home_cache()),
             catalog_client: crate::data::catalog::CatalogClient::new(),
             pending_unsubscribe: signal(None),
             pending_auto_download: signal(None),

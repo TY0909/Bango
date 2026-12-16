@@ -96,7 +96,8 @@ impl BangumiKind {
 }
 
 /// A day of the week a bangumi broadcasts on.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Weekday {
     /// Monday.
     Mon,
@@ -280,7 +281,7 @@ pub struct Episode {
 }
 
 /// A subtitle group releasing one bangumi.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SubtitleGroup {
     /// The group's numeric id.
     pub id: SubgroupId,
@@ -289,11 +290,12 @@ pub struct SubtitleGroup {
     /// How many episodes it released.
     pub episode_count: u32,
     /// When it last published one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub latest_published_at: Option<String>,
 }
 
 /// A bangumi with what its listing and detail carry.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Bangumi {
     /// The bangumi's numeric id.
     pub id: BangumiId,
@@ -301,22 +303,30 @@ pub struct Bangumi {
     pub title: String,
     /// The original title when it differs from `title`, used as a search
     /// fallback for older works without a subject link.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub original_title: Option<String>,
     /// TV, film, OVA or web.
     pub kind: BangumiKind,
     /// A cover image URL, when the listing carries one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cover_url: Option<String>,
     /// The day of the week it airs, when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub broadcast_day: Option<Weekday>,
     /// When its first episode aired (`2026-10-04T00:00:00`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub start_date: Option<String>,
     /// When the catalog last saw an episode for it
     /// (`2026-11-21T18:08:27.109`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub updated_at: Option<String>,
     /// The synopsis, in the detail response only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
     /// The seasons it belongs to.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub seasons: Vec<Season>,
     /// The groups releasing it, in the detail response only.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub groups: Vec<SubtitleGroup>,
 }

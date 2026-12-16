@@ -526,7 +526,7 @@ fn checks_new_episodes_from_subscriptions_header() {
         }"#
         .to_owned(),
     )]);
-    let mut app = start(storage, network);
+    let mut app = start(storage.clone(), network);
     app.wait_for("我的订阅").expect("home renders");
     app.press("我的订阅").expect("subscriptions open");
     app.wait_for("葬送的芙莉莲")
@@ -537,6 +537,16 @@ fn checks_new_episodes_from_subscriptions_header() {
     app.wait_for("1 新").expect("new episode badge appears");
     app.wait_for("发现 1 集新剧集")
         .expect("completion toast announces new episodes");
+
+    // Migrated v3 -> v4 document persists handled_episodes instead of auto_since.
+    let migrated = storage
+        .entries()
+        .get("subscriptions")
+        .cloned()
+        .expect("subscriptions saved");
+    assert!(migrated.contains("\"version\":4"), "migrated: {migrated}");
+    assert!(migrated.contains("第 29 话"), "migrated: {migrated}");
+    assert!(!migrated.contains("auto_since"), "migrated: {migrated}");
 
     app.press("label:检查新剧集")
         .expect("header refresh button can be pressed again");

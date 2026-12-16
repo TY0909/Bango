@@ -78,9 +78,13 @@ screens ──▶ shell ──▶ ui ──▶ nsh_base ──▶ nsh-core
   番剧详情,取消订阅是卡片上的独立小动作。
 - 设置是**一个**键 `settings`(外观 + 下载目录),与订阅一样带版本号、
   读不懂时另存 `settings.broken`。
-- 订阅是**一个**键 `subscriptions`,值是带版本号(`version: 3`)的 JSON 文档
-  (`bango-core::subscriptions` 负责编解码,纯函数可单测),读到不匹配版本或无法解析的
+- 订阅是**一个**键 `subscriptions`,值是带版本号(`version: 4`,平滑兼容并升级
+  `version: 3`)的 JSON 文档(`bango-core::subscriptions` 负责编解码,纯函数可单测),
+  每条订阅记录已处理剧集集合(`handled_episodes`),读到不匹配版本或无法解析的
   文档时复制到 `subscriptions.broken` 再以空集运行,绝不静默覆盖。
+- 首页当季列表与当前生效镜像域名分别缓存在 `home.cache`（6 小时 TTL + 跨季自动失效）与
+  `catalog.origin` 中,读不懂时另存 `home.cache.broken` / `catalog.origin.broken`;
+  冷启动首帧直接以本地缓存与已记忆域名渲染,跳过整页骨架屏等待并立即命中本地磁盘图片缓存。
 - 本地番剧目录采用「内置历史底库 (`crates/core/data/mikan_catalog.json`) + `Storage` 增量层 (`catalog.delta`)」:
   首页当季刷新与跨季自动补齐只将与底库有差异的新增/更新条目写入 `catalog.delta`,
   读不懂时另存 `catalog.delta.broken`;若存储配额写满则降级为仅内存有效,不影响设置/订阅/下载历史。
@@ -160,9 +164,9 @@ screens ──▶ shell ──▶ ui ──▶ nsh_base ──▶ nsh-core
   磁力链接会补上内置 tracker 列表。
 - 自动下载支持「全局偏好 + 单订阅覆写」(`Custom > Disabled > Inherit`):
   新订阅默认跟随全局设置里的总开关与语言/画质偏好(默认 `简体 · 1080p`);单个订阅可切为
-  自定义包含/排除关键词或单独关闭。一次拉取到的新集按 `bango-core::release` 解析出的集数
-  去重并按偏好打分择优投递(未标语言/画质的组不误杀);启动后与每 15 分钟检查一次,保存设置
-  时也会检查。
+  自定义包含/排除关键词或单独关闭。更新检查采用「远端匹配集 − (已处理集合 `handled_episodes` ∪ 本地文件 ∪ 下载历史/队列)」
+  的集合差模型:新订阅或本地已有部分剧集时自动补齐未下剧集,默认跳过季末合集包,并按 `bango-core::release`
+  解析出的集数去重择优(未标语言/画质的组不误杀);启动后、每 15 分钟、保存设置或新建自动订阅时触发检查。
 - 关闭窗口隐藏到托盘,退出走托盘菜单或设置里的「退出」;`magnet:` 链接与
   `.torrent` 文件通过 `nsh.json` 声明并由 `next_url_scheme_open` /
   `next_open_files` 交给下载引擎。

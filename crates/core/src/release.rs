@@ -65,6 +65,8 @@ impl ReleaseLanguage {
 pub struct ParsedRelease {
     /// Human-readable episode label, e.g. `"第 07 话"`, `"01-12 合集"`, `"OVA"`.
     pub episode: Option<String>,
+    /// Whether this release is a multi-episode batch or complete season pack.
+    pub is_batch: bool,
     /// Video resolution, e.g. `"4320p"`, `"2160p"`, `"1080p"`, `"720p"`.
     pub resolution: Option<&'static str>,
     /// Subtitle language tag for display (`None` when unknown or no Chinese subtitles).
@@ -89,11 +91,17 @@ impl ParsedRelease {
 /// fansub release title.
 pub fn parse_release(title: &str) -> ParsedRelease {
     let lower = title.to_ascii_lowercase();
+    let norm = normalize_hanzi(title);
+    let episode = extract_episode(title);
+    let is_batch = episode.as_deref().is_some_and(|ep| ep.ends_with("合集"))
+        || norm.contains("合集")
+        || norm.contains("全集");
     let language_kind = extract_language(title);
     let language =
         language_kind.and_then(|kind| (kind != ReleaseLanguage::NoChinese).then_some(kind.label()));
     ParsedRelease {
-        episode: extract_episode(title),
+        episode,
+        is_batch,
         resolution: extract_resolution(&lower),
         language,
         language_kind,
@@ -289,11 +297,9 @@ fn extract_episode(title: &str) -> Option<String> {
         return Some(ep);
     }
 
-    // 4. Standalone EP07 / E07 token
-    for word in split_words(title) {
-        if let Some(ep) = parse_ep_prefix(word) {
-            return Some(ep);
-        }
+    // 4. Standalone EP07 / EP7.5 / SP01 / E07 token
+    if let Some(ep) = find_standalone_ep_prefix(title) {
+        return Some(ep);
     }
 
     None
@@ -304,11 +310,21 @@ fn find_cjk_episode(title: &str) -> Option<String> {
     while let Some(idx) = rest.find('第') {
         let after = &rest[idx + '第'.len_utf8()..];
         let trimmed = after.trim_start();
-        let digits: String = trimmed.chars().take_while(|c| c.is_ascii_digit()).collect();
-        if !digits.is_empty() && digits.len() <= 3 {
-            let tail = trimmed[digits.len()..].trim_start();
+        let mut len = trimmed.bytes().take_while(|b| b.is_ascii_digit()).count();
+        if len > 0
+            && trimmed.as_bytes().get(len) == Some(&b'.')
+            && trimmed
+                .as_bytes()
+                .get(len + 1)
+                .is_some_and(u8::is_ascii_digit)
+        {
+            len += 2;
+        }
+        let digits = &trimmed[..len];
+        if is_valid_ep_number(digits) {
+            let tail = trimmed[len..].trim_start();
             if tail.starts_with('话') || tail.starts_with('話') || tail.starts_with('集') {
-                return Some(format_ep_number(&digits));
+                return Some(format_ep_number(digits));
             }
         }
         rest = after;
@@ -347,6 +363,9 @@ fn parse_bracket_episode(token: &str) -> Option<String> {
     if upper == "OVA" || upper == "OAD" {
         return Some(upper);
     }
+    if upper == "MOVIE" || first == "剧场版" || first == "劇場版" {
+        return Some("剧场版".to_owned());
+    }
     if let Some(ep) = parse_ep_prefix(first) {
         return Some(ep);
     }
@@ -381,6 +400,40 @@ fn find_dash_episode(title: &str) -> Option<String> {
     None
 }
 
+fn find_standalone_ep_prefix(title: &str) -> Option<String> {
+    let bytes = title.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        let prev_boundary = i == 0 || !bytes[i - 1].is_ascii_alphanumeric();
+        if prev_boundary && bytes[i].is_ascii_alphabetic() {
+            let mut end = i;
+            while end < bytes.len() {
+                let b = bytes[end];
+                if b.is_ascii_alphanumeric() {
+                    end += 1;
+                } else if b == b'.'
+                    && end > i
+                    && bytes[end - 1].is_ascii_digit()
+                    && bytes.get(end + 1).is_some_and(u8::is_ascii_digit)
+                    && !bytes.get(end + 2).is_some_and(u8::is_ascii_digit)
+                {
+                    end += 2;
+                } else {
+                    break;
+                }
+            }
+            if end > i
+                && (end == bytes.len() || !bytes[end].is_ascii_alphanumeric())
+                && let Some(ep) = parse_ep_prefix(&title[i..end])
+            {
+                return Some(ep);
+            }
+        }
+        i += 1;
+    }
+    None
+}
+
 fn parse_ep_prefix(token: &str) -> Option<String> {
     let upper = token.to_ascii_uppercase();
     let rest = upper
@@ -389,12 +442,14 @@ fn parse_ep_prefix(token: &str) -> Option<String> {
         .or_else(|| upper.strip_prefix('E'))?;
     let is_sp = upper.starts_with("SP");
     let digits = strip_version_suffix(rest);
-    if !digits.is_empty() && digits.len() <= 3 && digits.chars().all(|c| c.is_ascii_digit()) {
-        if is_sp {
+    if is_sp {
+        if !digits.is_empty() && digits.len() <= 3 && digits.chars().all(|c| c.is_ascii_digit()) {
             Some(format!("SP{digits}"))
         } else {
-            Some(format_ep_number(digits))
+            None
         }
+    } else if is_valid_ep_number(digits) {
+        Some(format_ep_number(digits))
     } else {
         None
     }
@@ -425,15 +480,28 @@ fn parse_episode_range(token: &str) -> Option<String> {
 fn parse_plain_episode_number(token: &str) -> Option<String> {
     let before_paren = token.split(['(', '（', '_']).next().unwrap_or(token);
     let core = strip_version_suffix(before_paren);
-    if core.is_empty() || core.len() > 3 || !core.chars().all(|c| c.is_ascii_digit()) {
-        return None;
-    }
-    let value: u32 = core.parse().ok()?;
-    // Ignore 4-digit years and common technical numbers when bare.
-    if value == 0 || value > 999 {
+    if !is_valid_ep_number(core) {
         return None;
     }
     Some(format_ep_number(core))
+}
+
+fn is_valid_ep_number(s: &str) -> bool {
+    if let Some((int_part, frac_part)) = s.split_once('.') {
+        !int_part.is_empty()
+            && int_part.len() <= 3
+            && int_part.chars().all(|c| c.is_ascii_digit())
+            && int_part
+                .parse::<u32>()
+                .is_ok_and(|v| (1..=999).contains(&v))
+            && frac_part.len() == 1
+            && frac_part.chars().all(|c| c.is_ascii_digit())
+    } else {
+        !s.is_empty()
+            && s.len() <= 3
+            && s.chars().all(|c| c.is_ascii_digit())
+            && s.parse::<u32>().is_ok_and(|v| (1..=999).contains(&v))
+    }
 }
 
 fn strip_version_suffix(token: &str) -> &str {
@@ -447,7 +515,8 @@ fn strip_version_suffix(token: &str) -> &str {
 }
 
 fn format_ep_number(digits: &str) -> String {
-    if digits.len() == 1 {
+    let int_part = digits.split('.').next().unwrap_or(digits);
+    if int_part.len() == 1 {
         format!("第 0{digits} 话")
     } else {
         format!("第 {digits} 话")
@@ -618,5 +687,51 @@ mod tests {
                 "OVA 特典合集.mkv",
             ]
         );
+    }
+
+    #[test]
+    fn parses_movies_half_episodes_and_batch_flags() {
+        let movie = parse_release("[KitaujiSub] GROTESQQQUE [Movie][WebRip][CHS_JP]");
+        assert_eq!(movie.episode.as_deref(), Some("剧场版"));
+        assert!(!movie.is_batch);
+
+        let movie_cjk = parse_release("[组] 某番 [劇場版][1080p]");
+        assert_eq!(movie_cjk.episode.as_deref(), Some("剧场版"));
+        assert!(!movie_cjk.is_batch);
+
+        // Bare unbracketed "Movie" still yields None
+        assert_eq!(
+            parse_release("[Group] Movie 1080p 2 GB HEVC MKV").episode,
+            None
+        );
+
+        for title in [
+            "[ANi] 某番 - 07.5 [1080P]",
+            "[ANi] 某番 [07.5][1080P]",
+            "[某组] 某番 第7.5话 [1080P]",
+            "Some Show EP7.5 1080p",
+        ] {
+            let parsed = parse_release(title);
+            assert_eq!(
+                parsed.episode.as_deref(),
+                Some("第 07.5 话"),
+                "title: {title}"
+            );
+            assert!(!parsed.is_batch, "title: {title}");
+        }
+
+        let half_15 = parse_release("[ANi] 超人力霸王狄奧 - 15.5 [1080P]");
+        assert_eq!(half_15.episode.as_deref(), Some("第 15.5 话"));
+
+        for batch_title in [
+            "[桜都字幕组] 某番 [01-12 Fin][1080p][CHS&CHT]",
+            "[桜都字幕组] 某番 01-39 合集 [1080p]",
+            "[某某组] 某番 [全12话合集][1080p]",
+        ] {
+            assert!(
+                parse_release(batch_title).is_batch,
+                "expected batch: {batch_title}"
+            );
+        }
     }
 }

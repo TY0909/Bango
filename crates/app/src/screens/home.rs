@@ -64,16 +64,40 @@ impl HomeTab {
     }
 }
 
-/// The season in progress, with its loading, error and empty states.
+/// The season in progress, with local-first cache, background TTL refresh,
+/// and loading/error/empty states.
 pub fn page(state: AppState) -> impl IntoElement {
-    let home = resource(
-        || Some(()),
-        move |_, _| async move {
-            let items = state.catalog().home().await?;
-            state.record_home_season(&items);
-            Ok(items)
-        },
+    let (cached_items, initial_fresh) = state.cached_home();
+    let refresh_tick = signal(0_u64);
+    let handle = set_interval(
+        std::time::Duration::from_secs(bango_core::home_cache::HOME_CACHE_TTL_SECS as u64),
+        move || refresh_tick.update(|n| *n = n.wrapping_add(1)),
     );
+    cleanup(move || handle.cancel());
+
+    let home = if let Some(initial) = cached_items {
+        resource_with_value(
+            initial,
+            move || {
+                let tick = refresh_tick.get();
+                (!initial_fresh || tick > 0).then_some(tick)
+            },
+            move |_, _| async move {
+                let items = state.catalog().home().await?;
+                state.save_home_season(&items);
+                Ok(items)
+            },
+        )
+    } else {
+        resource(
+            move || Some(refresh_tick.get()),
+            move |_, _| async move {
+                let items = state.catalog().home().await?;
+                state.save_home_season(&items);
+                Ok(items)
+            },
+        )
+    };
     let active_tab = signal(HomeTab::Day(Weekday::today()));
     scroll().size_full().w_full().child(
         view().w_full().items_center().p_6().child(
@@ -90,6 +114,14 @@ fn content(
     home: Resource<Vec<Bangumi>, ApiError>,
     active_tab: Signal<HomeTab>,
 ) -> impl IntoElement {
+    let visible_items = computed(move || {
+        let tab = active_tab.get();
+        home.get()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|bangumi| tab.matches(bangumi))
+            .collect::<Vec<_>>()
+    });
     view()
         .flex_col()
         .gap_4()
@@ -98,7 +130,7 @@ fn content(
             skeleton_grid,
         ))
         .child(when(
-            move || home.error().is_some(),
+            move || home.error().is_some() && home.get().is_none(),
             move || {
                 error_card(
                     move || {
@@ -139,51 +171,75 @@ fn content(
                             }
                         },
                     )))
-                    .child(dynamic(move || {
-                        let tab = active_tab.get();
-                        let items = home
-                            .get()
-                            .unwrap_or_default()
-                            .into_iter()
-                            .filter(|bangumi| tab.matches(bangumi))
-                            .collect::<Vec<_>>();
-                        if items.is_empty() {
-                            let (title, detail) = match tab {
-                                HomeTab::Movie => ("当前没有剧场版", "本季暂未收录剧场版作品。"),
-                                HomeTab::Day(_) => ("这一天没有新番", "换一个日期看看其他新番。"),
-                            };
-                            return ui::empty_state(ui::IconName::List, title, detail)
-                                .into_element();
-                        }
-                        grid(state, items).into_element()
-                    }))
+                    .child(when(
+                        move || {
+                            visible_items.with(Vec::is_empty) && active_tab.get() == HomeTab::Movie
+                        },
+                        || {
+                            ui::empty_state(
+                                ui::IconName::List,
+                                "当前没有剧场版",
+                                "本季暂未收录剧场版作品。",
+                            )
+                        },
+                    ))
+                    .child(when(
+                        move || {
+                            visible_items.with(Vec::is_empty)
+                                && matches!(active_tab.get(), HomeTab::Day(_))
+                        },
+                        || {
+                            ui::empty_state(
+                                ui::IconName::List,
+                                "这一天没有新番",
+                                "换一个日期看看其他新番。",
+                            )
+                        },
+                    ))
+                    .child(when(
+                        move || !visible_items.with(Vec::is_empty),
+                        move || grid(state, visible_items),
+                    ))
             },
         ))
 }
 
-/// The poster cards, flowing evenly across the available width.
-fn grid(state: AppState, items: Vec<Bangumi>) -> impl IntoElement {
+/// The poster cards, keyed by [`BangumiId`] and displayed metadata so
+/// unchanged cards preserve their textures while updated items refresh cleanly.
+fn grid(state: AppState, items: Memo<Vec<Bangumi>>) -> impl IntoElement {
     let options = CardMetaOptions { hide_day: true };
-    ui::poster_grid().children(items.into_iter().map(move |bangumi| {
-        let id = bangumi.id;
-        let preview = bangumi.clone();
-        bangumi_card_hero(
-            state,
-            bangumi,
-            options,
-            move || {
-                let new_count = state.bangumi_new_episode_count(id);
-                if new_count > 0 {
-                    Some((format!("{new_count} 新"), ui::BadgeTone::Success))
-                } else if state.is_bangumi_subscribed(id) {
-                    Some(("已订阅".to_owned(), ui::BadgeTone::Neutral))
-                } else {
-                    None
-                }
-            },
-            move |cover_ref| state.nav().open_detail_from(&preview, cover_ref),
-        )
-    }))
+    ui::poster_grid().child(each(
+        move || items.get(),
+        |bangumi: &Bangumi| {
+            (
+                bangumi.id,
+                bangumi.title.clone(),
+                bangumi.cover_url.clone(),
+                bangumi.updated_at.clone(),
+            )
+        },
+        move |bangumi, _| {
+            let item = bangumi.get_untracked();
+            let id = item.id;
+            let preview = item.clone();
+            bangumi_card_hero(
+                state,
+                item,
+                options,
+                move || {
+                    let new_count = state.bangumi_new_episode_count(id);
+                    if new_count > 0 {
+                        Some((format!("{new_count} 新"), ui::BadgeTone::Success))
+                    } else if state.is_bangumi_subscribed(id) {
+                        Some(("已订阅".to_owned(), ui::BadgeTone::Neutral))
+                    } else {
+                        None
+                    }
+                },
+                move |cover_ref| state.nav().open_detail_from(&preview, cover_ref),
+            )
+        },
+    ))
 }
 
 /// Placeholder cards while the listing loads.

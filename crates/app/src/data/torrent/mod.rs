@@ -168,6 +168,17 @@ impl Downloads {
             .with(|history| history.get(&hash).cloned())
     }
 
+    /// Whether `magnet` is already recorded in the persistent completed download
+    /// ledger (`downloads.history`), regardless of whether its local video files
+    /// have been deleted afterwards.
+    pub fn has_completed_magnet(&self, magnet: &str) -> bool {
+        let Some(hash) = magnet_info_hash(magnet) else {
+            return false;
+        };
+        self.completed
+            .with_untracked(|history| history.contains_key(&hash))
+    }
+
     /// Number of currently active (fetching or downloading) tasks.
     pub fn active_count(&self) -> usize {
         self.tasks
