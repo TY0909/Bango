@@ -1,8 +1,8 @@
 {
   "name": "Bango",
   "id": "app.bango.desktop",
-  "version": "0.1.3",
-  "build": 4,
+  "version": "0.1.4",
+  "build": 5,
   "nsh": ">=0.9",
   "icon": "crates/app/assets/icon.png",
   "rust": [
